@@ -11,29 +11,25 @@ import {
 import {
   Archive,
   ArchiveRestore,
-  Cloud,
   Download,
   FileJson,
   FileSpreadsheet,
   Pencil,
   Plus,
-  RefreshCw,
-  Sparkles,
-  Trash2,
 } from 'lucide-react-native';
 import { CategoryIcon } from '@/components/CategoryIcon';
 import { CategoryModal } from '@/components/CategoryModal';
-import { ConfirmModal } from '@/components/ConfirmModal';
 import { PluggySyncCard } from '@/components/PluggySyncCard';
+import { StorageConfigCard } from '@/components/StorageConfigCard';
 import { useFinance } from '@/hooks/useFinance';
 import { useResponsive } from '@/hooks/useResponsive';
-import { supabaseUrlDisplay } from '@/lib/supabase';
 import {
   fetchAllDataForExport,
   setCategoryArchived,
 } from '@/services/financeService';
-import { colors, radii, tabularNumsStyle } from '@/theme/tokens';
+import { colors, radii } from '@/theme/tokens';
 import type { Category, ExportScope, TransactionType } from '@/types/finance';
+import { hexWithAlpha, resolveCategoryColor } from '@/utils/categoryColors';
 import { getMonthKeysBetween } from '@/utils/dates';
 import { buildCsvContent, buildJsonContent, exportFile } from '@/utils/exportData';
 
@@ -47,18 +43,10 @@ export default function AjustesScreen() {
     categories,
     categoriesMap,
     periodTransactions,
-    transactions,
     fixedExpenses,
     fixedPayments,
-    storageBackend,
-    localApiUrl,
-    realtimeStatus,
-    lastSyncedAt,
     refreshing,
     refreshAll,
-    loadDemoDataAction,
-    resetLocalDataAction,
-    openSupabaseGuide,
   } = useFinance();
 
   const [catTab, setCatTab] = useState<TransactionType>('expense');
@@ -73,56 +61,6 @@ export default function AjustesScreen() {
     type: 'success' | 'error';
     text: string;
   } | null>(null);
-
-  const [localActionBusy, setLocalActionBusy] = useState(false);
-  const [confirmDemoVisible, setConfirmDemoVisible] = useState(false);
-  const [confirmResetVisible, setConfirmResetVisible] = useState(false);
-  const [localFeedback, setLocalFeedback] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
-
-  const hasExistingData = transactions.length > 0 || fixedExpenses.length > 0;
-
-  const runLoadDemo = async () => {
-    setLocalActionBusy(true);
-    setLocalFeedback(null);
-    try {
-      await loadDemoDataAction();
-      setConfirmDemoVisible(false);
-      setLocalFeedback({
-        type: 'success',
-        text: 'Dados de exemplo carregados para os últimos 6 meses.',
-      });
-    } catch (err) {
-      setLocalFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao carregar dados de exemplo.',
-      });
-    } finally {
-      setLocalActionBusy(false);
-    }
-  };
-
-  const runResetLocal = async () => {
-    setLocalActionBusy(true);
-    setLocalFeedback(null);
-    try {
-      await resetLocalDataAction();
-      setConfirmResetVisible(false);
-      setLocalFeedback({
-        type: 'success',
-        text: 'Dados locais limpos e categorias padrão restauradas.',
-      });
-    } catch (err) {
-      setLocalFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao limpar dados locais.',
-      });
-    } finally {
-      setLocalActionBusy(false);
-    }
-  };
 
   const visibleCategories = useMemo(() => {
     return categories.filter(
@@ -242,52 +180,6 @@ export default function AjustesScreen() {
     }
   };
 
-  const statusColor =
-    storageBackend === 'supabase'
-      ? realtimeStatus === 'connected'
-        ? colors.positive
-        : realtimeStatus === 'connecting'
-          ? colors.textMuted
-          : colors.negative
-      : storageBackend === 'local-server'
-        ? realtimeStatus === 'connected'
-          ? colors.positive
-          : '#64748B'
-        : '#64748B';
-
-  const statusLabel =
-    storageBackend === 'supabase'
-      ? realtimeStatus === 'connected'
-        ? 'Conectado em tempo real'
-        : realtimeStatus === 'connecting'
-          ? 'Conectando...'
-          : 'Desconectado (verifique a conexão)'
-      : storageBackend === 'local-server'
-        ? realtimeStatus === 'connected'
-          ? 'Servidor local conectado (tempo real)'
-          : 'Servidor local ativo'
-        : 'Armazenamento local neste dispositivo';
-
-  const backendTitle =
-    storageBackend === 'supabase'
-      ? 'Supabase (nuvem)'
-      : storageBackend === 'local-server'
-        ? 'Servidor local (data/financeiro.json)'
-        : 'Dispositivo local (AsyncStorage)';
-
-  const backendOrigin =
-    storageBackend === 'supabase'
-      ? supabaseUrlDisplay || 'Não configurado'
-      : storageBackend === 'local-server'
-        ? localApiUrl || 'localhost'
-        : 'Navegador / Expo Go';
-
-  const lastSyncFormatted = lastSyncedAt
-    ? `${String(lastSyncedAt.getHours()).padStart(2, '0')}:${String(
-        lastSyncedAt.getMinutes()
-      ).padStart(2, '0')}:${String(lastSyncedAt.getSeconds()).padStart(2, '0')}`
-    : '—';
-
   return (
     <ScrollView
       style={styles.scroll}
@@ -374,19 +266,32 @@ export default function AjustesScreen() {
             <Text style={styles.emptyText}>Nenhuma categoria nesta visualização.</Text>
           ) : (
             <View style={styles.catList}>
-              {visibleCategories.map((cat, idx) => (
+              {visibleCategories.map((cat, idx) => {
+                const catColor = resolveCategoryColor(cat, idx);
+                return (
                 <View
                   key={cat.id}
                   style={[styles.catRow, idx > 0 && styles.catRowBorder]}
                 >
-                  <View style={styles.catIconWrap}>
+                  <View
+                    style={[
+                      styles.catIconWrap,
+                      !cat.is_archived && { backgroundColor: hexWithAlpha(catColor, '18') },
+                    ]}
+                  >
                     <CategoryIcon
                       name={cat.icon}
                       size={16}
-                      color={cat.is_archived ? colors.textMuted : colors.textPrimary}
+                      color={cat.is_archived ? colors.textMuted : catColor}
                     />
                   </View>
                   <View style={styles.catBody}>
+                    <View
+                      style={[
+                        styles.catColorDot,
+                        { backgroundColor: cat.is_archived ? colors.borderStrong : catColor },
+                      ]}
+                    />
                     <Text
                       style={[
                         styles.catName,
@@ -439,7 +344,8 @@ export default function AjustesScreen() {
                     </Pressable>
                   </View>
                 </View>
-              ))}
+                );
+              })}
             </View>
           )}
         </View>
@@ -555,124 +461,7 @@ export default function AjustesScreen() {
           </View>
 
           {/* Armazenamento e Sincronização */}
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Armazenamento e sincronização</Text>
-
-            <View style={styles.syncStatusRow}>
-              <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
-              <Text style={styles.syncStatusText}>{statusLabel}</Text>
-            </View>
-
-            <View style={styles.infoList}>
-              <View style={styles.infoRow}>
-                <Text style={styles.infoLabel}>Modo</Text>
-                <Text style={styles.infoValue} numberOfLines={1}>
-                  {backendTitle}
-                </Text>
-              </View>
-              <View style={styles.infoRow}>
-                <Text style={styles.infoLabel}>Origem</Text>
-                <Text style={styles.infoValue} numberOfLines={1}>
-                  {backendOrigin}
-                </Text>
-              </View>
-              <View style={styles.infoRow}>
-                <Text style={styles.infoLabel}>Última atualização</Text>
-                <Text style={[styles.infoValue, tabularNumsStyle]}>
-                  {lastSyncFormatted}
-                </Text>
-              </View>
-            </View>
-
-            <Pressable
-              disabled={refreshing}
-              onPress={() => void refreshAll()}
-              style={({ pressed }) => [
-                styles.exportBtn,
-                pressed && styles.pressedMuted,
-                refreshing && styles.disabled,
-              ]}
-            >
-              {refreshing ? (
-                <ActivityIndicator size="small" color={colors.textPrimary} />
-              ) : (
-                <>
-                  <RefreshCw size={15} color={colors.textPrimary} strokeWidth={1.75} />
-                  <Text style={styles.exportBtnText}>Atualizar dados agora</Text>
-                </>
-              )}
-            </Pressable>
-
-            {storageBackend !== 'supabase' && (
-              <View style={styles.localActionsGroup}>
-                <Pressable
-                  disabled={localActionBusy}
-                  onPress={() => {
-                    if (hasExistingData) setConfirmDemoVisible(true);
-                    else void runLoadDemo();
-                  }}
-                  style={({ pressed }) => [
-                    styles.exportBtn,
-                    pressed && styles.pressedMuted,
-                    localActionBusy && styles.disabled,
-                  ]}
-                >
-                  <Sparkles size={15} color={colors.textPrimary} strokeWidth={1.75} />
-                  <Text style={styles.exportBtnText}>Carregar dados de exemplo</Text>
-                </Pressable>
-
-                <Pressable
-                  disabled={localActionBusy}
-                  onPress={() => setConfirmResetVisible(true)}
-                  style={({ pressed }) => [
-                    styles.exportBtn,
-                    pressed && styles.pressedMuted,
-                    localActionBusy && styles.disabled,
-                  ]}
-                >
-                  <Trash2 size={15} color={colors.negative} strokeWidth={1.75} />
-                  <Text style={[styles.exportBtnText, { color: colors.negative }]}>
-                    Limpar dados locais
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  onPress={openSupabaseGuide}
-                  style={({ pressed }) => [
-                    styles.exportBtn,
-                    pressed && styles.pressedMuted,
-                  ]}
-                >
-                  <Cloud size={15} color={colors.textSecondary} strokeWidth={1.75} />
-                  <Text style={[styles.exportBtnText, { color: colors.textSecondary }]}>
-                    Ver instruções do Supabase (.env)
-                  </Text>
-                </Pressable>
-              </View>
-            )}
-
-            {localFeedback && (
-              <View
-                style={[
-                  styles.feedbackBox,
-                  localFeedback.type === 'success'
-                    ? styles.feedbackSuccess
-                    : styles.errorBox,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.feedbackText,
-                    localFeedback.type === 'success'
-                      ? { color: colors.positive }
-                      : { color: colors.negative },
-                  ]}
-                >
-                  {localFeedback.text}
-                </Text>
-              </View>
-            )}
-          </View>
+          <StorageConfigCard />
         </View>
       </View>
 
@@ -684,50 +473,6 @@ export default function AjustesScreen() {
           setCatModalVisible(false);
           setEditingCategory(null);
         }}
-      />
-
-      <ConfirmModal
-        visible={confirmDemoVisible}
-        title="Substituir por dados de exemplo?"
-        message="Os lançamentos e gastos fixos locais atuais serão substituídos por um conjunto de demonstração dos últimos 6 meses."
-        loading={localActionBusy}
-        onClose={() => {
-          if (!localActionBusy) setConfirmDemoVisible(false);
-        }}
-        actions={[
-          {
-            label: 'Carregar dados de exemplo',
-            variant: 'primary',
-            onPress: runLoadDemo,
-          },
-          {
-            label: 'Cancelar',
-            variant: 'secondary',
-            onPress: () => setConfirmDemoVisible(false),
-          },
-        ]}
-      />
-
-      <ConfirmModal
-        visible={confirmResetVisible}
-        title="Limpar todos os dados locais?"
-        message="Todos os lançamentos, gastos fixos e pagamentos salvos localmente serão removidos e apenas as categorias padrão serão restauradas."
-        loading={localActionBusy}
-        onClose={() => {
-          if (!localActionBusy) setConfirmResetVisible(false);
-        }}
-        actions={[
-          {
-            label: 'Limpar dados locais',
-            variant: 'destructive',
-            onPress: runResetLocal,
-          },
-          {
-            label: 'Cancelar',
-            variant: 'secondary',
-            onPress: () => setConfirmResetVisible(false),
-          },
-        ]}
       />
     </ScrollView>
   );
@@ -907,6 +652,11 @@ const styles = StyleSheet.create({
     gap: 8,
     minWidth: 0,
   },
+  catColorDot: {
+    width: 8,
+    height: 8,
+    borderRadius: radii.full,
+  },
   catName: {
     fontSize: 14,
     fontWeight: '500',
@@ -935,12 +685,6 @@ const styles = StyleSheet.create({
   },
   exportButtons: {
     gap: 8,
-  },
-  localActionsGroup: {
-    gap: 8,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
   },
   exportBtn: {
     height: 42,
@@ -985,44 +729,6 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 13,
     color: colors.textSecondary,
-  },
-  syncStatusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: radii.full,
-  },
-  syncStatusText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.textPrimary,
-  },
-  infoList: {
-    gap: 8,
-    paddingTop: 4,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  infoRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 12,
-  },
-  infoLabel: {
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
-  infoValue: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: colors.textPrimary,
-    flexShrink: 1,
-    textAlign: 'right',
   },
   pressedMuted: {
     backgroundColor: colors.surfaceMuted,

@@ -557,6 +557,37 @@ describe('API do servidor local (segurança, aprendizado automático e reclassif
     assert.equal(cantina.notes, 'Nubank · Conta · Auto (Regras)');
   });
 
+  it('persiste e atualiza color em POST /api/categories e PATCH /api/categories/:id', async () => {
+    const createRes = await fetch(`${serverUrl}/api/categories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Pets',
+        type: 'expense',
+        icon: 'tag',
+        color: '#7c3aed',
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = await createRes.json();
+    assert.equal(created.color, '#7C3AED');
+
+    const patchRes = await fetch(`${serverUrl}/api/categories/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ color: 'e11d48' }),
+    });
+    assert.equal(patchRes.status, 200);
+    const patched = await patchRes.json();
+    assert.equal(patched.color, '#E11D48');
+
+    const stateRes = await fetch(`${serverUrl}/api/state`);
+    const state = await stateRes.json();
+    const found = state.categories.find((c) => c.id === created.id);
+    assert.ok(found);
+    assert.equal(found.color, '#E11D48');
+  });
+
   it('reclassifyUncategorizedTransactions funciona também direto no módulo', async () => {
     const categories = makeCategories();
     const catOutros = findCatId(categories, 'Outros', 'expense');
@@ -597,5 +628,28 @@ describe('Configuração Android e workflow GitHub Actions', () => {
     assert.match(content, /\.\/gradlew assembleRelease/);
     assert.match(content, /actions\/upload-artifact@v4/);
     assert.match(content, /gh release (create|edit|upload)/);
+  });
+
+  it('não injeta credenciais de armazenamento em tempo de compilação (workflow, supabase e storageMode)', () => {
+    const forbidden = [
+      'EXPO_PUBLIC_SUPABASE_URL',
+      'EXPO_PUBLIC_SUPABASE_ANON_KEY',
+      'EXPO_PUBLIC_LOCAL_API_URL',
+      'EXPO_PUBLIC_STORAGE_MODE',
+    ];
+    const filesToCheck = [
+      '.github/workflows/build-android-apk.yml',
+      'src/lib/supabase.ts',
+      'src/lib/storageMode.ts',
+    ];
+    for (const relPath of filesToCheck) {
+      const content = fs.readFileSync(path.resolve(relPath), 'utf8');
+      for (const token of forbidden) {
+        assert.ok(
+          !content.includes(token),
+          `${relPath} não deveria referenciar ${token}`
+        );
+      }
+    }
   });
 });

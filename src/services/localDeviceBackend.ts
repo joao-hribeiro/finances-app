@@ -8,6 +8,7 @@ import type {
   TransactionInsert,
   TransactionType,
 } from '@/types/finance';
+import { normalizeHexColor } from '@/utils/categoryColors';
 import { buildDateInMonth, getMonthRange } from '@/utils/dates';
 import {
   createDefaultCategories,
@@ -89,6 +90,7 @@ export async function createCategory(input: {
   name: string;
   type: TransactionType;
   icon: string;
+  color?: string | null;
 }): Promise<Category> {
   return mutateDb((db) => {
     const name = input.name.trim();
@@ -103,6 +105,7 @@ export async function createCategory(input: {
       name,
       type: input.type,
       icon: input.icon,
+      color: normalizeHexColor(input.color),
       is_archived: false,
       created_at: new Date().toISOString(),
     };
@@ -113,7 +116,7 @@ export async function createCategory(input: {
 
 export async function updateCategory(
   id: string,
-  patch: { name?: string; icon?: string; is_archived?: boolean }
+  patch: { name?: string; icon?: string; color?: string | null; is_archived?: boolean }
 ): Promise<Category> {
   return mutateDb((db) => {
     const idx = db.categories.findIndex((c) => c.id === id);
@@ -133,6 +136,7 @@ export async function updateCategory(
       ...current,
       name: nextName,
       icon: patch.icon !== undefined ? patch.icon : current.icon,
+      color: patch.color !== undefined ? normalizeHexColor(patch.color) : current.color,
       is_archived: patch.is_archived !== undefined ? patch.is_archived : current.is_archived,
     };
     db.categories[idx] = updated;

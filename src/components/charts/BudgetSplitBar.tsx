@@ -60,7 +60,7 @@ export function BudgetSplitBar({
           <View
             style={[
               styles.segment,
-              { flex: fixedPct, backgroundColor: '#111827' },
+              { flex: fixedPct, backgroundColor: colors.charts.fixed },
             ]}
           />
         )}
@@ -68,7 +68,7 @@ export function BudgetSplitBar({
           <View
             style={[
               styles.segment,
-              { flex: installmentPct, backgroundColor: '#64748B' },
+              { flex: installmentPct, backgroundColor: colors.charts.installment },
             ]}
           />
         )}
@@ -76,7 +76,7 @@ export function BudgetSplitBar({
           <View
             style={[
               styles.segment,
-              { flex: eventualPct, backgroundColor: '#CBD5E1' },
+              { flex: eventualPct, backgroundColor: colors.charts.eventual },
             ]}
           />
         )}
@@ -84,15 +84,20 @@ export function BudgetSplitBar({
 
       {/* Legenda detalhada */}
       <View style={styles.legend}>
-        <LegendRow color="#111827" label="Gastos fixos" amount={fixedTotal} pct={fixedPct} />
         <LegendRow
-          color="#64748B"
+          color={colors.charts.fixed}
+          label="Gastos fixos"
+          amount={fixedTotal}
+          pct={fixedPct}
+        />
+        <LegendRow
+          color={colors.charts.installment}
           label="Parcelados (cartão)"
           amount={installmentTotal}
           pct={installmentPct}
         />
         <LegendRow
-          color="#CBD5E1"
+          color={colors.charts.eventual}
           label="Eventuais"
           amount={eventualTotal}
           pct={eventualPct}

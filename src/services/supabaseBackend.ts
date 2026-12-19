@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabase';
+import { getSupabaseClient } from '@/lib/supabase';
 import type {
   Category,
   ClassificationSource,
@@ -8,13 +8,17 @@ import type {
   TransactionInsert,
   TransactionType,
 } from '@/types/finance';
+import { normalizeHexColor } from '@/utils/categoryColors';
 import { buildDateInMonth, getMonthRange } from '@/utils/dates';
 
 function requireClient() {
-  if (!supabase) {
-    throw new Error('Supabase não está configurado no arquivo .env.');
+  const client = getSupabaseClient();
+  if (!client) {
+    throw new Error(
+      'Supabase não está configurado. Configure em Ajustes → Armazenamento e sincronização.'
+    );
   }
-  return supabase;
+  return client;
 }
 
 export function isSchemaMissingError(err: unknown): boolean {
@@ -31,8 +35,25 @@ export function isSchemaMissingError(err: unknown): boolean {
   return false;
 }
 
+function isMissingColorColumnError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { code?: string; message?: string };
+  if (
+    (record.code === '42703' || record.code === 'PGRST204') &&
+    typeof record.message === 'string' &&
+    record.message.toLowerCase().includes('color')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function normalizeCategory(row: Category): Category {
-  return { ...row, is_archived: Boolean(row.is_archived) };
+  return {
+    ...row,
+    color: row.color ?? null,
+    is_archived: Boolean(row.is_archived),
+  };
 }
 
 function normalizeTransaction(row: Transaction): Transaction {
@@ -83,30 +104,43 @@ export async function createCategory(input: {
   name: string;
   type: TransactionType;
   icon: string;
+  color?: string | null;
 }): Promise<Category> {
   const client = requireClient();
+  const payload: Record<string, unknown> = {
+    name: input.name.trim(),
+    type: input.type,
+    icon: input.icon,
+    is_archived: false,
+  };
+  if (input.color !== undefined) {
+    payload.color = normalizeHexColor(input.color);
+  }
   const { data, error } = await client
     .from('categories')
-    .insert({
-      name: input.name.trim(),
-      type: input.type,
-      icon: input.icon,
-      is_archived: false,
-    })
+    .insert(payload)
     .select('*')
     .single();
-  if (error) throw error;
+  if (error) {
+    if (isMissingColorColumnError(error)) {
+      throw new Error(
+        'A coluna "color" ainda não existe no Supabase. Execute novamente o supabase/schema.sql atualizado no SQL Editor.'
+      );
+    }
+    throw error;
+  }
   return normalizeCategory(data as Category);
 }
 
 export async function updateCategory(
   id: string,
-  patch: { name?: string; icon?: string; is_archived?: boolean }
+  patch: { name?: string; icon?: string; color?: string | null; is_archived?: boolean }
 ): Promise<Category> {
   const client = requireClient();
   const payload: Record<string, unknown> = {};
   if (patch.name !== undefined) payload.name = patch.name.trim();
   if (patch.icon !== undefined) payload.icon = patch.icon;
+  if (patch.color !== undefined) payload.color = normalizeHexColor(patch.color);
   if (patch.is_archived !== undefined) payload.is_archived = patch.is_archived;
 
   const { data, error } = await client
@@ -115,7 +149,14 @@ export async function updateCategory(
     .eq('id', id)
     .select('*')
     .single();
-  if (error) throw error;
+  if (error) {
+    if (isMissingColorColumnError(error)) {
+      throw new Error(
+        'A coluna "color" ainda não existe no Supabase. Execute novamente o supabase/schema.sql atualizado no SQL Editor.'
+      );
+    }
+    throw error;
+  }
   return normalizeCategory(data as Category);
 }
 

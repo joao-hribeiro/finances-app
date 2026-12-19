@@ -25,21 +25,22 @@ const DEFAULT_CATEGORY_SPECS: {
   name: string;
   type: 'expense' | 'income';
   icon: string;
+  color: string;
 }[] = [
   // Despesas
-  { name: 'Alimentação', type: 'expense', icon: 'utensils' },
-  { name: 'Moradia', type: 'expense', icon: 'home' },
-  { name: 'Transporte', type: 'expense', icon: 'car' },
-  { name: 'Saúde', type: 'expense', icon: 'heart-pulse' },
-  { name: 'Lazer', type: 'expense', icon: 'gamepad-2' },
-  { name: 'Assinaturas', type: 'expense', icon: 'repeat' },
-  { name: 'Educação', type: 'expense', icon: 'graduation-cap' },
-  { name: 'Outros', type: 'expense', icon: 'circle-dot' },
+  { name: 'Alimentação', type: 'expense', icon: 'utensils', color: '#EA580C' },
+  { name: 'Moradia', type: 'expense', icon: 'home', color: '#2563EB' },
+  { name: 'Transporte', type: 'expense', icon: 'car', color: '#0D9488' },
+  { name: 'Saúde', type: 'expense', icon: 'heart-pulse', color: '#E11D48' },
+  { name: 'Lazer', type: 'expense', icon: 'gamepad-2', color: '#7C3AED' },
+  { name: 'Assinaturas', type: 'expense', icon: 'repeat', color: '#4F46E5' },
+  { name: 'Educação', type: 'expense', icon: 'graduation-cap', color: '#0284C7' },
+  { name: 'Outros', type: 'expense', icon: 'circle-dot', color: '#64748B' },
   // Receitas
-  { name: 'Salário', type: 'income', icon: 'wallet' },
-  { name: 'Freelance', type: 'income', icon: 'laptop' },
-  { name: 'Rendimentos', type: 'income', icon: 'trending-up' },
-  { name: 'Outros', type: 'income', icon: 'circle-dot' },
+  { name: 'Salário', type: 'income', icon: 'wallet', color: '#16A34A' },
+  { name: 'Freelance', type: 'income', icon: 'laptop', color: '#059669' },
+  { name: 'Rendimentos', type: 'income', icon: 'trending-up', color: '#0D9488' },
+  { name: 'Outros', type: 'income', icon: 'circle-dot', color: '#64748B' },
 ];
 
 export function createDefaultCategories(): Category[] {
@@ -49,6 +50,7 @@ export function createDefaultCategories(): Category[] {
     name: spec.name,
     type: spec.type,
     icon: spec.icon,
+    color: spec.color,
     is_archived: false,
     created_at: nowIso,
   }));

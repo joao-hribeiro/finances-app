@@ -11,12 +11,18 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { X } from 'lucide-react-native';
+import { Check, X } from 'lucide-react-native';
 import { useFinance } from '@/hooks/useFinance';
 import { createCategory, updateCategory } from '@/services/financeService';
 import { colors, radii, webNoOutline } from '@/theme/tokens';
 import type { Category, TransactionType } from '@/types/finance';
-import { CategoryIconPicker } from './CategoryIcon';
+import {
+  CATEGORY_COLOR_PALETTE,
+  hexWithAlpha,
+  normalizeHexColor,
+  resolveCategoryColor,
+} from '@/utils/categoryColors';
+import { CategoryIcon, CategoryIconPicker } from './CategoryIcon';
 
 interface CategoryModalProps {
   visible: boolean;
@@ -36,6 +42,8 @@ export function CategoryModal({
   const [name, setName] = useState('');
   const [type, setType] = useState<TransactionType>(defaultType);
   const [icon, setIcon] = useState('tag');
+  const [color, setColor] = useState<string>(CATEGORY_COLOR_PALETTE[0]);
+  const [customHex, setCustomHex] = useState<string>(CATEGORY_COLOR_PALETTE[0]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,15 +53,36 @@ export function CategoryModal({
     setSaving(false);
 
     if (editing) {
+      const resolved = resolveCategoryColor(editing);
       setName(editing.name);
       setType(editing.type);
       setIcon(editing.icon);
+      setColor(resolved);
+      setCustomHex(resolved);
     } else {
+      const initialColor =
+        defaultType === 'income' ? CATEGORY_COLOR_PALETTE[9] : CATEGORY_COLOR_PALETTE[0];
       setName('');
       setType(defaultType);
       setIcon(defaultType === 'income' ? 'wallet' : 'tag');
+      setColor(initialColor);
+      setCustomHex(initialColor);
     }
   }, [visible, editing, defaultType]);
+
+  const handleSelectSwatch = (hex: string) => {
+    setColor(hex);
+    setCustomHex(hex);
+    setError(null);
+  };
+
+  const handleCustomHexChange = (text: string) => {
+    setCustomHex(text);
+    const normalized = normalizeHexColor(text);
+    if (normalized) {
+      setColor(normalized);
+    }
+  };
 
   const handleSave = async () => {
     setError(null);
@@ -62,12 +91,18 @@ export function CategoryModal({
       return;
     }
 
+    const finalColor = normalizeHexColor(customHex);
+    if (!finalColor) {
+      setError('Informe uma cor hexadecimal válida (ex.: #2563EB).');
+      return;
+    }
+
     setSaving(true);
     try {
       if (editing) {
-        await updateCategory(editing.id, { name: name.trim(), icon });
+        await updateCategory(editing.id, { name: name.trim(), icon, color: finalColor });
       } else {
-        await createCategory({ name: name.trim(), type, icon });
+        await createCategory({ name: name.trim(), type, icon, color: finalColor });
       }
       await refreshAll({ silent: true });
       onClose();
@@ -166,6 +201,66 @@ export function CategoryModal({
               <View style={styles.fieldBlock}>
                 <Text style={styles.label}>Ícone</Text>
                 <CategoryIconPicker value={icon} onChange={setIcon} />
+              </View>
+
+              <View style={styles.fieldBlock}>
+                <Text style={styles.label}>Cor</Text>
+                <View style={styles.previewRow}>
+                  <View
+                    style={[
+                      styles.previewIconWrap,
+                      { backgroundColor: hexWithAlpha(color, '1A') },
+                    ]}
+                  >
+                    <CategoryIcon name={icon} size={18} color={color} />
+                  </View>
+                  <View style={styles.previewTextWrap}>
+                    <Text style={styles.previewName} numberOfLines={1}>
+                      {name.trim() || 'Prévia da categoria'}
+                    </Text>
+                    <Text style={styles.previewHex}>{color}</Text>
+                  </View>
+                </View>
+
+                <View style={styles.colorGrid}>
+                  {CATEGORY_COLOR_PALETTE.map((swatch) => {
+                    const selected = color.toUpperCase() === swatch.toUpperCase();
+                    return (
+                      <Pressable
+                        key={swatch}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Cor ${swatch}`}
+                        accessibilityState={{ selected }}
+                        onPress={() => handleSelectSwatch(swatch)}
+                        style={({ pressed }) => [
+                          styles.colorSwatch,
+                          { backgroundColor: swatch },
+                          selected && styles.colorSwatchSelected,
+                          pressed && styles.swatchPressed,
+                        ]}
+                      >
+                        {selected && <Check size={15} color="#FFFFFF" strokeWidth={2.5} />}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <View style={styles.hexRow}>
+                  <Text style={styles.hexLabel}>Hexadecimal</Text>
+                  <View style={styles.hexInputWrap}>
+                    <View style={[styles.hexDot, { backgroundColor: color }]} />
+                    <TextInput
+                      value={customHex}
+                      onChangeText={handleCustomHexChange}
+                      placeholder="#2563EB"
+                      placeholderTextColor={colors.textMuted}
+                      autoCapitalize="characters"
+                      autoCorrect={false}
+                      maxLength={7}
+                      style={[styles.hexInput, webNoOutline]}
+                    />
+                  </View>
+                </View>
               </View>
 
               {error && (
@@ -296,6 +391,92 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     fontSize: 14,
     color: colors.textPrimary,
+  },
+  previewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 10,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceSubtle,
+  },
+  previewIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: radii.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewTextWrap: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  previewName: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  previewHex: {
+    fontSize: 11,
+    color: colors.textSecondary,
+    fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
+  },
+  colorGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  colorSwatch: {
+    width: 34,
+    height: 34,
+    borderRadius: radii.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  colorSwatchSelected: {
+    borderColor: colors.textPrimary,
+  },
+  swatchPressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.94 }],
+  },
+  hexRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  hexLabel: {
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  hexInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 36,
+    width: 132,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 10,
+  },
+  hexDot: {
+    width: 14,
+    height: 14,
+    borderRadius: radii.full,
+  },
+  hexInput: {
+    flex: 1,
+    fontSize: 13,
+    color: colors.textPrimary,
+    fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
   },
   errorBox: {
     borderRadius: radii.md,

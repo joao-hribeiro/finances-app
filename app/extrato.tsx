@@ -22,6 +22,7 @@ import {
 } from '@/services/financeService';
 import { colors, radii, tabularNumsStyle, webNoOutline } from '@/theme/tokens';
 import type { Transaction } from '@/types/finance';
+import { hexWithAlpha, resolveCategoryColor } from '@/utils/categoryColors';
 import { formatBRL } from '@/utils/currency';
 import { formatDateHeaderPt } from '@/utils/dates';
 import { formatTransactionDisplayTitle } from '@/utils/installments';
@@ -279,17 +280,20 @@ export default function ExtratoScreen() {
           </Pressable>
           {filterCategories.map((cat) => {
             const active = categoryFilter === cat.id;
+            const catColor = resolveCategoryColor(cat);
             return (
               <Pressable
                 key={cat.id}
                 onPress={() => setCategoryFilter(active ? 'all' : cat.id)}
-                style={[styles.catPill, active && styles.catPillActive]}
+                style={[
+                  styles.catPill,
+                  active && {
+                    backgroundColor: hexWithAlpha(catColor, '14'),
+                    borderColor: hexWithAlpha(catColor, '55'),
+                  },
+                ]}
               >
-                <CategoryIcon
-                  name={cat.icon}
-                  size={13}
-                  color={active ? colors.textPrimary : colors.textSecondary}
-                />
+                <CategoryIcon name={cat.icon} size={13} color={catColor} />
                 <Text style={[styles.catPillText, active && styles.catPillTextActive]}>
                   {cat.name}
                 </Text>
@@ -359,18 +363,20 @@ export default function ExtratoScreen() {
               <View style={styles.dayCard}>
                 {items.map((tx, idx) => {
                   const cat = categoriesMap.get(tx.category_id);
+                  const catColor = resolveCategoryColor(cat);
                   const isIncome = tx.type === 'income';
                   return (
                     <View
                       key={tx.id}
                       style={[styles.txRow, idx > 0 && styles.txRowBorder]}
                     >
-                      <View style={styles.txIcon}>
-                        <CategoryIcon
-                          name={cat?.icon}
-                          size={16}
-                          color={colors.textSecondary}
-                        />
+                      <View
+                        style={[
+                          styles.txIcon,
+                          { backgroundColor: hexWithAlpha(catColor, '16') },
+                        ]}
+                      >
+                        <CategoryIcon name={cat?.icon} size={16} color={catColor} />
                       </View>
 
                       <View style={styles.txBody}>
@@ -378,6 +384,7 @@ export default function ExtratoScreen() {
                           {formatTransactionDisplayTitle(tx)}
                         </Text>
                         <View style={styles.txMetaRow}>
+                          <View style={[styles.txCatDot, { backgroundColor: catColor }]} />
                           <Text style={styles.txMetaText} numberOfLines={1}>
                             {cat?.name ?? 'Sem categoria'}
                           </Text>
@@ -733,6 +740,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     flexWrap: 'wrap',
+  },
+  txCatDot: {
+    width: 6,
+    height: 6,
+    borderRadius: radii.full,
   },
   txMetaText: {
     fontSize: 12,

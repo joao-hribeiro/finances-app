@@ -26,10 +26,15 @@ create table if not exists public.categories (
   name text not null,
   type text not null check (type in ('expense', 'income')),
   icon text not null default 'tag',
+  color text,
   is_archived boolean not null default false,
   created_at timestamptz not null default now(),
   constraint categories_name_type_unique unique (name, type)
 );
+
+-- Migração idempotente para bases existentes
+alter table public.categories
+  add column if not exists color text;
 
 create table if not exists public.transactions (
   id uuid primary key default gen_random_uuid(),
@@ -207,19 +212,19 @@ end $$;
 -- 5. Seed inicial de categorias (idempotente)
 -- -----------------------------------------------------------------------------
 
-insert into public.categories (name, type, icon) values
+insert into public.categories (name, type, icon, color) values
   -- Despesas
-  ('Alimentação', 'expense', 'utensils'),
-  ('Moradia', 'expense', 'home'),
-  ('Transporte', 'expense', 'car'),
-  ('Saúde', 'expense', 'heart-pulse'),
-  ('Lazer', 'expense', 'gamepad-2'),
-  ('Assinaturas', 'expense', 'repeat'),
-  ('Educação', 'expense', 'graduation-cap'),
-  ('Outros', 'expense', 'circle-dot'),
+  ('Alimentação', 'expense', 'utensils', '#EA580C'),
+  ('Moradia', 'expense', 'home', '#2563EB'),
+  ('Transporte', 'expense', 'car', '#0D9488'),
+  ('Saúde', 'expense', 'heart-pulse', '#E11D48'),
+  ('Lazer', 'expense', 'gamepad-2', '#7C3AED'),
+  ('Assinaturas', 'expense', 'repeat', '#4F46E5'),
+  ('Educação', 'expense', 'graduation-cap', '#0284C7'),
+  ('Outros', 'expense', 'circle-dot', '#64748B'),
   -- Receitas
-  ('Salário', 'income', 'wallet'),
-  ('Freelance', 'income', 'laptop'),
-  ('Rendimentos', 'income', 'trending-up'),
-  ('Outros', 'income', 'circle-dot')
+  ('Salário', 'income', 'wallet', '#16A34A'),
+  ('Freelance', 'income', 'laptop', '#059669'),
+  ('Rendimentos', 'income', 'trending-up', '#0D9488'),
+  ('Outros', 'income', 'circle-dot', '#64748B')
 on conflict (name, type) do nothing;

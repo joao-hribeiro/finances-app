@@ -67,11 +67,11 @@ export function MonthlyEvolutionChart({
       {/* Legenda compacta */}
       <View style={styles.legendRow}>
         <View style={styles.legendItem}>
-          <View style={[styles.swatch, { backgroundColor: '#CBD5E1' }]} />
+          <View style={[styles.swatch, { backgroundColor: colors.charts.income }]} />
           <Text style={styles.legendText}>Receitas</Text>
         </View>
         <View style={styles.legendItem}>
-          <View style={[styles.swatch, { backgroundColor: '#111827' }]} />
+          <View style={[styles.swatch, { backgroundColor: colors.charts.expense }]} />
           <Text style={styles.legendText}>Gastos</Text>
         </View>
       </View>
@@ -142,7 +142,7 @@ export function MonthlyEvolutionChart({
                     width={barWidth}
                     height={Math.max(incomeH > 0 ? 2 : 0, incomeH)}
                     rx={3}
-                    fill="#CBD5E1"
+                    fill={isSelected ? colors.charts.income : colors.charts.incomeMuted}
                   />
                   <Rect
                     x={expenseX}
@@ -150,7 +150,7 @@ export function MonthlyEvolutionChart({
                     width={barWidth}
                     height={Math.max(expenseH > 0 ? 2 : 0, expenseH)}
                     rx={3}
-                    fill={isSelected ? '#111827' : '#475569'}
+                    fill={isSelected ? colors.charts.expense : colors.charts.expenseMuted}
                   />
                   {(!thinLabels || idx % 2 === 0 || idx === points.length - 1 || isSelected) && (
                     <SvgText

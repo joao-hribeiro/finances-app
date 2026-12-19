@@ -30,13 +30,14 @@ export async function createCategory(input: {
   name: string;
   type: TransactionType;
   icon: string;
+  color?: string | null;
 }): Promise<Category> {
   return getBackend().createCategory(input);
 }
 
 export async function updateCategory(
   id: string,
-  patch: { name?: string; icon?: string; is_archived?: boolean }
+  patch: { name?: string; icon?: string; color?: string | null; is_archived?: boolean }
 ): Promise<Category> {
   return getBackend().updateCategory(id, patch);
 }

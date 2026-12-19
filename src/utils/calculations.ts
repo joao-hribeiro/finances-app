@@ -1,4 +1,3 @@
-import { colors } from '@/theme/tokens';
 import type {
   Category,
   CategoryBreakdownItem,
@@ -10,6 +9,7 @@ import type {
   PeriodSummary,
   Transaction,
 } from '@/types/finance';
+import { resolveCategoryColor } from './categoryColors';
 import {
   buildDateInMonth,
   formatMonthLabel,
@@ -181,7 +181,7 @@ export function computeCategoryBreakdown(
 
   return entries.map((entry, idx) => ({
     ...entry,
-    color: colors.chartScale[Math.min(idx, colors.chartScale.length - 1)],
+    color: resolveCategoryColor(categoriesMap.get(entry.categoryId), idx),
   }));
 }
 
@@ -334,7 +334,7 @@ export function computeCategoryBreakdownForPeriod(
 
   return entries.map((entry, idx) => ({
     ...entry,
-    color: colors.chartScale[Math.min(idx, colors.chartScale.length - 1)],
+    color: resolveCategoryColor(categoriesMap.get(entry.categoryId), idx),
   }));
 }
 

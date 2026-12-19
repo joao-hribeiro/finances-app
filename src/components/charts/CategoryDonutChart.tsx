@@ -88,7 +88,7 @@ export function CategoryDonutChart({ items, total }: CategoryDonutChartProps) {
             <View style={styles.rowHeader}>
               <View style={styles.rowLeft}>
                 <View style={[styles.swatch, { backgroundColor: item.color }]} />
-                <CategoryIcon name={item.icon} size={14} color={colors.textSecondary} />
+                <CategoryIcon name={item.icon} size={14} color={item.color} />
                 <Text style={styles.rowName} numberOfLines={1}>
                   {item.name}
                 </Text>

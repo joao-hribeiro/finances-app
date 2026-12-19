@@ -37,6 +37,7 @@ export interface Category {
   name: string;
   type: TransactionType;
   icon: string;
+  color?: string | null;
   is_archived: boolean;
   created_at: string;
 }

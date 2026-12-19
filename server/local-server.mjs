@@ -34,19 +34,27 @@ const DATA_FILE = path.join(DATA_DIR, 'financeiro.json');
 const PORT = Number(process.env.PORT || 3333);
 
 const DEFAULT_CATEGORIES = [
-  { name: 'Alimentação', type: 'expense', icon: 'utensils' },
-  { name: 'Moradia', type: 'expense', icon: 'home' },
-  { name: 'Transporte', type: 'expense', icon: 'car' },
-  { name: 'Saúde', type: 'expense', icon: 'heart-pulse' },
-  { name: 'Lazer', type: 'expense', icon: 'gamepad-2' },
-  { name: 'Assinaturas', type: 'expense', icon: 'repeat' },
-  { name: 'Educação', type: 'expense', icon: 'graduation-cap' },
-  { name: 'Outros', type: 'expense', icon: 'circle-dot' },
-  { name: 'Salário', type: 'income', icon: 'wallet' },
-  { name: 'Freelance', type: 'income', icon: 'laptop' },
-  { name: 'Rendimentos', type: 'income', icon: 'trending-up' },
-  { name: 'Outros', type: 'income', icon: 'circle-dot' },
+  { name: 'Alimentação', type: 'expense', icon: 'utensils', color: '#EA580C' },
+  { name: 'Moradia', type: 'expense', icon: 'home', color: '#2563EB' },
+  { name: 'Transporte', type: 'expense', icon: 'car', color: '#0D9488' },
+  { name: 'Saúde', type: 'expense', icon: 'heart-pulse', color: '#E11D48' },
+  { name: 'Lazer', type: 'expense', icon: 'gamepad-2', color: '#7C3AED' },
+  { name: 'Assinaturas', type: 'expense', icon: 'repeat', color: '#4F46E5' },
+  { name: 'Educação', type: 'expense', icon: 'graduation-cap', color: '#0284C7' },
+  { name: 'Outros', type: 'expense', icon: 'circle-dot', color: '#64748B' },
+  { name: 'Salário', type: 'income', icon: 'wallet', color: '#16A34A' },
+  { name: 'Freelance', type: 'income', icon: 'laptop', color: '#059669' },
+  { name: 'Rendimentos', type: 'income', icon: 'trending-up', color: '#0D9488' },
+  { name: 'Outros', type: 'income', icon: 'circle-dot', color: '#64748B' },
 ];
+
+function normalizeCategoryColor(val) {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  const candidate = trimmed.startsWith('#') ? trimmed : `#${trimmed}`;
+  return /^#[0-9A-Fa-f]{6}$/.test(candidate) ? candidate.toUpperCase() : null;
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -72,6 +80,7 @@ function createSeedCategories() {
     name: c.name,
     type: c.type,
     icon: c.icon,
+    color: c.color,
     is_archived: false,
     created_at: now,
   }));
@@ -553,6 +562,7 @@ async function handleApi(req, res, pathname) {
       const name = String(body.name || '').trim();
       const type = body.type === 'income' ? 'income' : 'expense';
       const icon = String(body.icon || 'tag');
+      const color = normalizeCategoryColor(body.color);
       if (!name) return sendError(res, 400, 'Informe o nome da categoria.');
       const dup = db.categories.some(
         (c) => c.type === type && c.name.trim().toLowerCase() === name.toLowerCase()
@@ -563,6 +573,7 @@ async function handleApi(req, res, pathname) {
         name,
         type,
         icon,
+        color,
         is_archived: false,
         created_at: new Date().toISOString(),
       };
@@ -591,6 +602,7 @@ async function handleApi(req, res, pathname) {
         ...current,
         name: nextName,
         icon: body.icon !== undefined ? String(body.icon) : current.icon,
+        color: body.color !== undefined ? normalizeCategoryColor(body.color) : current.color,
         is_archived:
           body.is_archived !== undefined ? Boolean(body.is_archived) : current.is_archived,
       };
