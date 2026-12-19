@@ -1,0 +1,779 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Copy, Pencil, Search, Trash2, X } from 'lucide-react-native';
+import { CategoryIcon } from '@/components/CategoryIcon';
+import { ConfirmModal, type ConfirmAction } from '@/components/ConfirmModal';
+import { MonthSelector } from '@/components/MonthSelector';
+import { RepeatIncomeModal } from '@/components/RepeatIncomeModal';
+import { useFinance } from '@/hooks/useFinance';
+import { useResponsive } from '@/hooks/useResponsive';
+import {
+  deleteInstallmentSeries,
+  deleteTransaction,
+} from '@/services/financeService';
+import { colors, radii, tabularNumsStyle, webNoOutline } from '@/theme/tokens';
+import type { Transaction } from '@/types/finance';
+import { formatBRL } from '@/utils/currency';
+import { formatDateHeaderPt } from '@/utils/dates';
+import { formatTransactionDisplayTitle } from '@/utils/installments';
+
+type TypeFilter = 'all' | 'eventual' | 'installment' | 'income';
+
+export default function ExtratoScreen() {
+  const { isMobile, isDesktop } = useResponsive();
+  const {
+    selectedMonth,
+    goToPrevMonth,
+    goToNextMonth,
+    goToCurrentMonth,
+    monthTransactions,
+    categories,
+    categoriesMap,
+    loading,
+    refreshing,
+    refreshAll,
+    openQuickEntry,
+  } = useFinance();
+
+  const [search, setSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [repeatModalVisible, setRepeatModalVisible] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const filterCategories = useMemo(() => {
+    const usedIds = new Set(monthTransactions.map((tx) => tx.category_id));
+    return categories.filter((cat) => usedIds.has(cat.id) || !cat.is_archived);
+  }, [categories, monthTransactions]);
+
+  const filteredTransactions = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return monthTransactions.filter((tx) => {
+      if (typeFilter === 'eventual' && (tx.type !== 'expense' || tx.is_installment)) {
+        return false;
+      }
+      if (typeFilter === 'installment' && !tx.is_installment) {
+        return false;
+      }
+      if (typeFilter === 'income' && tx.type !== 'income') {
+        return false;
+      }
+      if (categoryFilter !== 'all' && tx.category_id !== categoryFilter) {
+        return false;
+      }
+      if (query) {
+        const displayTitle = formatTransactionDisplayTitle(tx).toLowerCase();
+        const catName = (categoriesMap.get(tx.category_id)?.name ?? '').toLowerCase();
+        const notes = (tx.notes ?? '').toLowerCase();
+        if (
+          !displayTitle.includes(query) &&
+          !catName.includes(query) &&
+          !notes.includes(query)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [monthTransactions, typeFilter, categoryFilter, search, categoriesMap]);
+
+  const groupedByDate = useMemo(() => {
+    const groups = new Map<string, Transaction[]>();
+    for (const tx of filteredTransactions) {
+      const key = tx.date.slice(0, 10);
+      const list = groups.get(key);
+      if (list) list.push(tx);
+      else groups.set(key, [tx]);
+    }
+    return Array.from(groups.entries()).sort(([a], [b]) => b.localeCompare(a));
+  }, [filteredTransactions]);
+
+  const filteredNetTotal = useMemo(() => {
+    return filteredTransactions.reduce(
+      (sum, tx) => sum + (tx.type === 'income' ? tx.amount : -tx.amount),
+      0
+    );
+  }, [filteredTransactions]);
+
+  const handleDeleteSingle = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setActionError(null);
+    try {
+      await deleteTransaction(deleteTarget.id);
+      await refreshAll({ silent: true });
+      setDeleteTarget(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Erro ao excluir lançamento.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleDeleteSeries = async () => {
+    if (!deleteTarget?.installment_group_id) return;
+    setDeleting(true);
+    setActionError(null);
+    try {
+      await deleteInstallmentSeries(deleteTarget.installment_group_id);
+      await refreshAll({ silent: true });
+      setDeleteTarget(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Erro ao excluir série.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const confirmActions: ConfirmAction[] = deleteTarget?.is_installment
+    ? [
+        {
+          label: `Excluir apenas esta parcela (${deleteTarget.installment_number}/${deleteTarget.installment_total})`,
+          variant: 'destructive',
+          onPress: handleDeleteSingle,
+        },
+        {
+          label: `Excluir toda a série (${deleteTarget.installment_total} parcelas)`,
+          variant: 'destructive',
+          onPress: handleDeleteSeries,
+        },
+        {
+          label: 'Cancelar',
+          variant: 'secondary',
+          onPress: () => setDeleteTarget(null),
+        },
+      ]
+    : [
+        {
+          label: 'Excluir lançamento',
+          variant: 'destructive',
+          onPress: handleDeleteSingle,
+        },
+        {
+          label: 'Cancelar',
+          variant: 'secondary',
+          onPress: () => setDeleteTarget(null),
+        },
+      ];
+
+  const hasActiveFilters =
+    Boolean(search.trim()) || typeFilter !== 'all' || categoryFilter !== 'all';
+
+  return (
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={[
+        styles.container,
+        isDesktop && styles.containerDesktop,
+        !isDesktop && styles.containerMobile,
+      ]}
+      keyboardShouldPersistTaps="handled"
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => void refreshAll()}
+          tintColor={colors.textPrimary}
+        />
+      }
+    >
+      {/* Cabeçalho */}
+      <View style={[styles.header, isMobile && styles.headerMobile]}>
+        <View style={styles.headerLeft}>
+          <Text style={styles.pageTitle}>Extrato</Text>
+          <MonthSelector
+            monthKey={selectedMonth}
+            onPrev={goToPrevMonth}
+            onNext={goToNextMonth}
+            onResetToday={goToCurrentMonth}
+            compact={isMobile}
+          />
+        </View>
+
+        <Pressable
+          onPress={() => setRepeatModalVisible(true)}
+          style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedMuted]}
+        >
+          <Copy size={14} color={colors.textPrimary} strokeWidth={1.75} />
+          <Text style={styles.secondaryBtnText}>Repetir receitas</Text>
+        </Pressable>
+      </View>
+
+      {/* Busca e Filtros */}
+      <View style={styles.filtersCard}>
+        <View style={styles.searchWrap}>
+          <Search size={16} color={colors.textMuted} strokeWidth={1.75} />
+          <TextInput
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Buscar por nome, categoria ou observação"
+            placeholderTextColor={colors.textMuted}
+            style={[styles.searchInput, webNoOutline]}
+          />
+          {Boolean(search) && (
+            <Pressable onPress={() => setSearch('')} hitSlop={8}>
+              <X size={16} color={colors.textMuted} strokeWidth={1.75} />
+            </Pressable>
+          )}
+        </View>
+
+        {/* Filtros de tipo */}
+        <View style={styles.typeChips}>
+          {(
+            [
+              { key: 'all', label: 'Todos' },
+              { key: 'eventual', label: 'Eventuais' },
+              { key: 'installment', label: 'Parcelados' },
+              { key: 'income', label: 'Receitas' },
+            ] as { key: TypeFilter; label: string }[]
+          ).map((item) => {
+            const active = typeFilter === item.key;
+            return (
+              <Pressable
+                key={item.key}
+                onPress={() => setTypeFilter(item.key)}
+                style={[styles.chip, active && styles.chipActive]}
+              >
+                <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                  {item.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* Strip horizontal de categorias */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.categoryStrip}
+        >
+          <Pressable
+            onPress={() => setCategoryFilter('all')}
+            style={[
+              styles.catPill,
+              categoryFilter === 'all' && styles.catPillActive,
+            ]}
+          >
+            <Text
+              style={[
+                styles.catPillText,
+                categoryFilter === 'all' && styles.catPillTextActive,
+              ]}
+            >
+              Todas categorias
+            </Text>
+          </Pressable>
+          {filterCategories.map((cat) => {
+            const active = categoryFilter === cat.id;
+            return (
+              <Pressable
+                key={cat.id}
+                onPress={() => setCategoryFilter(active ? 'all' : cat.id)}
+                style={[styles.catPill, active && styles.catPillActive]}
+              >
+                <CategoryIcon
+                  name={cat.icon}
+                  size={13}
+                  color={active ? colors.textPrimary : colors.textSecondary}
+                />
+                <Text style={[styles.catPillText, active && styles.catPillTextActive]}>
+                  {cat.name}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        {/* Resumo do filtro */}
+        <View style={styles.filterSummaryRow}>
+          <Text style={[styles.filterSummaryText, tabularNumsStyle]}>
+            {filteredTransactions.length}{' '}
+            {filteredTransactions.length === 1 ? 'lançamento' : 'lançamentos'}
+          </Text>
+          <View style={styles.filterSummaryRight}>
+            <Text
+              style={[
+                styles.filterSummaryTotal,
+                tabularNumsStyle,
+                filteredNetTotal > 0 && { color: colors.positive },
+                filteredNetTotal < 0 && { color: colors.negative },
+              ]}
+            >
+              Líquido {formatBRL(filteredNetTotal, { showSign: true })}
+            </Text>
+            {hasActiveFilters && (
+              <Pressable
+                onPress={() => {
+                  setSearch('');
+                  setTypeFilter('all');
+                  setCategoryFilter('all');
+                }}
+              >
+                <Text style={styles.clearLink}>Limpar</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      </View>
+
+      {actionError && (
+        <View style={styles.errorBox}>
+          <Text style={styles.errorText}>{actionError}</Text>
+        </View>
+      )}
+
+      {/* Lista cronológica */}
+      {loading ? (
+        <View style={styles.centerBox}>
+          <ActivityIndicator size="small" color={colors.textPrimary} />
+          <Text style={styles.emptyText}>Carregando extrato...</Text>
+        </View>
+      ) : groupedByDate.length === 0 ? (
+        <View style={styles.emptyCard}>
+          <Text style={styles.emptyTitle}>Nenhum lançamento encontrado</Text>
+          <Text style={styles.emptyText}>
+            {hasActiveFilters
+              ? 'Tente ajustar a busca ou limpar os filtros ativos.'
+              : 'Use o botão + para registrar seu primeiro gasto ou receita neste mês.'}
+          </Text>
+        </View>
+      ) : (
+        <View style={styles.groupsList}>
+          {groupedByDate.map(([dateKey, items]) => (
+            <View key={dateKey} style={styles.dayGroup}>
+              <Text style={styles.dayHeader}>{formatDateHeaderPt(dateKey)}</Text>
+              <View style={styles.dayCard}>
+                {items.map((tx, idx) => {
+                  const cat = categoriesMap.get(tx.category_id);
+                  const isIncome = tx.type === 'income';
+                  return (
+                    <View
+                      key={tx.id}
+                      style={[styles.txRow, idx > 0 && styles.txRowBorder]}
+                    >
+                      <View style={styles.txIcon}>
+                        <CategoryIcon
+                          name={cat?.icon}
+                          size={16}
+                          color={colors.textSecondary}
+                        />
+                      </View>
+
+                      <View style={styles.txBody}>
+                        <Text style={styles.txTitle} numberOfLines={1}>
+                          {formatTransactionDisplayTitle(tx)}
+                        </Text>
+                        <View style={styles.txMetaRow}>
+                          <Text style={styles.txMetaText} numberOfLines={1}>
+                            {cat?.name ?? 'Sem categoria'}
+                          </Text>
+                          {tx.is_installment && (
+                            <View style={styles.tag}>
+                              <Text style={styles.tagText}>Parcelado</Text>
+                            </View>
+                          )}
+                          {isIncome && (
+                            <View style={[styles.tag, styles.tagIncome]}>
+                              <Text style={[styles.tagText, { color: colors.positive }]}>
+                                Receita
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                        {tx.notes ? (
+                          <Text style={styles.txNotes} numberOfLines={1}>
+                            {tx.notes}
+                          </Text>
+                        ) : null}
+                      </View>
+
+                      <View style={styles.txRight}>
+                        <Text
+                          style={[
+                            styles.txAmount,
+                            tabularNumsStyle,
+                            isIncome && { color: colors.positive },
+                          ]}
+                        >
+                          {isIncome ? '+' : '−'} {formatBRL(tx.amount)}
+                        </Text>
+                        <View style={styles.txActions}>
+                          <Pressable
+                            accessibilityLabel="Editar lançamento"
+                            hitSlop={6}
+                            onPress={() => openQuickEntry({ editingTransaction: tx })}
+                            style={({ pressed }) => [
+                              styles.iconActionBtn,
+                              pressed && styles.pressedMuted,
+                            ]}
+                          >
+                            <Pencil size={14} color={colors.textSecondary} strokeWidth={1.75} />
+                          </Pressable>
+                          <Pressable
+                            accessibilityLabel="Excluir lançamento"
+                            hitSlop={6}
+                            onPress={() => {
+                              setActionError(null);
+                              setDeleteTarget(tx);
+                            }}
+                            style={({ pressed }) => [
+                              styles.iconActionBtn,
+                              pressed && styles.pressedMuted,
+                            ]}
+                          >
+                            <Trash2 size={14} color={colors.textSecondary} strokeWidth={1.75} />
+                          </Pressable>
+                        </View>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
+
+      <ConfirmModal
+        visible={Boolean(deleteTarget)}
+        title={deleteTarget?.is_installment ? 'Excluir compra parcelada' : 'Excluir lançamento'}
+        message={
+          deleteTarget
+            ? deleteTarget.is_installment
+              ? `"${formatTransactionDisplayTitle(deleteTarget)}" faz parte de uma compra em ${deleteTarget.installment_total}x. Deseja excluir apenas esta parcela ou todas as parcelas da série?`
+              : `Tem certeza que deseja excluir "${deleteTarget.title}" (${formatBRL(deleteTarget.amount)})? Essa ação não pode ser desfeita.`
+            : ''
+        }
+        actions={confirmActions}
+        loading={deleting}
+        onClose={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+      />
+
+      <RepeatIncomeModal
+        visible={repeatModalVisible}
+        onClose={() => setRepeatModalVisible(false)}
+      />
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  scroll: {
+    flex: 1,
+    backgroundColor: colors.bg,
+  },
+  container: {
+    gap: 16,
+  },
+  containerDesktop: {
+    paddingHorizontal: 28,
+    paddingVertical: 26,
+  },
+  containerMobile: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 96,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    flexWrap: 'wrap',
+  },
+  headerMobile: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+  },
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 14,
+    flexWrap: 'wrap',
+  },
+  pageTitle: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: colors.textPrimary,
+    letterSpacing: -0.4,
+  },
+  secondaryBtn: {
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+  },
+  secondaryBtnText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.textPrimary,
+  },
+  filtersCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.lg,
+    padding: 14,
+    gap: 12,
+  },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 40,
+    paddingHorizontal: 12,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceSubtle,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    color: colors.textPrimary,
+    padding: 0,
+  },
+  typeChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  chip: {
+    height: 32,
+    paddingHorizontal: 12,
+    borderRadius: radii.full,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chipActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  chipText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.textSecondary,
+  },
+  chipTextActive: {
+    color: '#FFFFFF',
+  },
+  categoryStrip: {
+    gap: 6,
+    paddingRight: 8,
+  },
+  catPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 30,
+    paddingHorizontal: 10,
+    borderRadius: radii.full,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  catPillActive: {
+    backgroundColor: colors.surfaceMuted,
+    borderColor: colors.borderStrong,
+  },
+  catPillText: {
+    fontSize: 12,
+    color: colors.textSecondary,
+    fontWeight: '500',
+  },
+  catPillTextActive: {
+    color: colors.textPrimary,
+    fontWeight: '600',
+  },
+  filterSummaryRow: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  filterSummaryText: {
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  filterSummaryRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  filterSummaryTotal: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  clearLink: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textSecondary,
+    textDecorationLine: 'underline',
+  },
+  errorBox: {
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.negativeBorder,
+    backgroundColor: colors.negativeBg,
+    padding: 12,
+  },
+  errorText: {
+    fontSize: 13,
+    color: colors.negative,
+  },
+  centerBox: {
+    paddingVertical: 48,
+    alignItems: 'center',
+    gap: 10,
+  },
+  emptyCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.lg,
+    padding: 28,
+    alignItems: 'center',
+    gap: 6,
+  },
+  emptyTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  emptyText: {
+    fontSize: 13,
+    color: colors.textSecondary,
+    textAlign: 'center',
+  },
+  groupsList: {
+    gap: 16,
+  },
+  dayGroup: {
+    gap: 6,
+  },
+  dayHeader: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textSecondary,
+    paddingHorizontal: 4,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  dayCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.lg,
+    overflow: 'hidden',
+  },
+  txRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  txRowBorder: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  txIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: radii.md,
+    backgroundColor: colors.surfaceMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  txBody: {
+    flex: 1,
+    gap: 3,
+    minWidth: 0,
+  },
+  txTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  txMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  txMetaText: {
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  tag: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surfaceMuted,
+  },
+  tagIncome: {
+    backgroundColor: colors.positiveBg,
+  },
+  tagText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: colors.textSecondary,
+  },
+  txNotes: {
+    fontSize: 12,
+    color: colors.textMuted,
+  },
+  txRight: {
+    alignItems: 'flex-end',
+    gap: 5,
+  },
+  txAmount: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  txActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  iconActionBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: radii.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pressedMuted: {
+    backgroundColor: colors.surfaceMuted,
+  },
+});

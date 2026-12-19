@@ -43,6 +43,12 @@ create table if not exists public.transactions (
   installment_number int check (installment_number is null or installment_number >= 1),
   installment_total int check (installment_total is null or installment_total >= 2),
   notes text,
+  external_id text,
+  source text not null default 'manual' check (source in ('manual', 'pluggy')),
+  classification_source text check (
+    classification_source is null
+    or classification_source in ('rule', 'history', 'pluggy', 'ai', 'fallback')
+  ),
   created_at timestamptz not null default now(),
   constraint transactions_installment_consistency check (
     (
@@ -60,6 +66,16 @@ create table if not exists public.transactions (
     )
   )
 );
+
+-- Migração idempotente para bases existentes
+alter table public.transactions
+  add column if not exists external_id text;
+
+alter table public.transactions
+  add column if not exists source text not null default 'manual';
+
+alter table public.transactions
+  add column if not exists classification_source text;
 
 create table if not exists public.fixed_expenses (
   id uuid primary key default gen_random_uuid(),
@@ -94,6 +110,10 @@ create index if not exists idx_transactions_date_type
 create index if not exists idx_transactions_installment_group_id
   on public.transactions (installment_group_id)
   where installment_group_id is not null;
+
+create unique index if not exists idx_transactions_external_id_unique
+  on public.transactions (external_id)
+  where external_id is not null;
 
 create index if not exists idx_fixed_expenses_category_id
   on public.fixed_expenses (category_id);

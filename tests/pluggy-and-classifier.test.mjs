@@ -1,0 +1,601 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import {
+  addClassifierRule,
+  classifyTransactionsBatch,
+  cleanTransactionTitle,
+  loadClassifierRules,
+} from '../server/classifier.mjs';
+import { clearAuthCache } from '../server/pluggy-client.mjs';
+import {
+  reclassifyUncategorizedTransactions,
+  savePluggyConfig,
+  syncPluggyNow,
+} from '../server/pluggy-sync.mjs';
+
+function makeTempDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function makeCategories() {
+  const specs = [
+    ['Alimentação', 'expense'],
+    ['Moradia', 'expense'],
+    ['Transporte', 'expense'],
+    ['Saúde', 'expense'],
+    ['Lazer', 'expense'],
+    ['Assinaturas', 'expense'],
+    ['Educação', 'expense'],
+    ['Compras', 'expense'],
+    ['Outros', 'expense'],
+    ['Natália', 'income'],
+    ['Tia Rosália', 'income'],
+    ['Salário', 'income'],
+    ['Freelance', 'income'],
+    ['Rendimentos', 'income'],
+    ['Outros', 'income'],
+  ];
+  return specs.map(([name, type], idx) => ({
+    id: `cat-${idx}-${type}`,
+    name,
+    type,
+    icon: 'tag',
+    is_archived: false,
+    created_at: '2026-01-01T00:00:00.000Z',
+  }));
+}
+
+function findCatId(categories, name, type) {
+  const found = categories.find((c) => c.name === name && c.type === type);
+  assert.ok(found, `Categoria esperada não encontrada: ${name}/${type}`);
+  return found.id;
+}
+
+function listenServer(server) {
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve(`http://127.0.0.1:${addr.port}`);
+    });
+  });
+}
+
+function closeServer(server) {
+  return new Promise((resolve) => server.close(resolve));
+}
+
+describe('Classificador automático (4 camadas)', () => {
+  const categories = makeCategories();
+
+  it('limpa títulos ruidosos e prefixos de adquirentes brasileiros', () => {
+    assert.equal(cleanTransactionTitle({ description: 'MP*IFOOD' }), 'Ifood');
+    assert.equal(cleanTransactionTitle({ description: 'Transferência enviada pelo Pix - DROGA RAIA' }), 'Droga Raia');
+    assert.equal(
+      cleanTransactionTitle({
+        merchant: { name: 'Spotify Brasil' },
+        description: 'EBN*SPOTIFY',
+      }),
+      'Spotify Brasil'
+    );
+  });
+
+  it('classifica regras brasileiras integradas e receitas pelo nome da categoria', async () => {
+    const items = [
+      { key: '1', title: 'MP*IFOOD', rawDescription: 'MP*IFOOD', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 45 },
+      { key: '2', title: 'UBER *TRIP', rawDescription: 'UBER *TRIP', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 18 },
+      { key: '3', title: 'DROGA RAIA', rawDescription: 'DROGA RAIA', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 62 },
+      { key: '4', title: 'SPOTIFY', rawDescription: 'SPOTIFY', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 21.9 },
+      { key: '5', title: 'SHOPEE', rawDescription: 'SHOPEE', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 89 },
+      { key: '6', title: 'CINEMARK', rawDescription: 'CINEMARK', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 42 },
+      { key: '7', title: 'ALUGUEL APTO', rawDescription: 'ALUGUEL APTO', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 1500 },
+      { key: '8', title: 'Pix recebido', rawDescription: 'Transferência recebida pelo Pix - NATALIA SILVA', merchantName: '', payerName: 'NATALIA SILVA', pluggyCategory: '', type: 'income', amount: 500 },
+    ];
+
+    const { results } = await classifyTransactionsBatch({ items, categories });
+
+    assert.equal(results.get('1').categoryName, 'Alimentação');
+    assert.equal(results.get('2').categoryName, 'Transporte');
+    assert.equal(results.get('3').categoryName, 'Saúde');
+    assert.equal(results.get('4').categoryName, 'Assinaturas');
+    assert.equal(results.get('5').categoryName, 'Compras');
+    assert.equal(results.get('6').categoryName, 'Lazer');
+    assert.equal(results.get('7').categoryName, 'Moradia');
+    assert.equal(results.get('8').categoryName, 'Natália');
+  });
+
+  it('usa votação de histórico e prioriza regra aprendida/manual sobre padrão', async () => {
+    const existingTransactions = [
+      { id: 't1', title: 'Padaria do Zé', type: 'expense', category_id: findCatId(categories, 'Lazer', 'expense') },
+      { id: 't2', title: 'Padaria do Zé', type: 'expense', category_id: findCatId(categories, 'Lazer', 'expense') },
+      { id: 't3', title: 'Padaria do Zé', type: 'expense', category_id: findCatId(categories, 'Alimentação', 'expense') },
+    ];
+
+    const rules = [
+      {
+        id: 'r1',
+        pattern: 'uber',
+        matchType: 'contains',
+        type: 'expense',
+        categoryName: 'Lazer',
+        source: 'manual',
+      },
+    ];
+
+    const { results } = await classifyTransactionsBatch({
+      items: [
+        { key: 'h1', title: 'Padaria do Zé', rawDescription: '', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 15 },
+        { key: 'm1', title: 'Uber Trip', rawDescription: '', merchantName: '', payerName: '', pluggyCategory: 'Taxi and ride-hailing', type: 'expense', amount: 22 },
+        { key: 'p1', title: 'Estabelecimento Desconhecido XPTO', rawDescription: '', merchantName: '', payerName: '', pluggyCategory: 'Eating out', type: 'expense', amount: 55 },
+        { key: 'p2', title: 'Mobilidade XYZ', rawDescription: '', merchantName: '', payerName: '', pluggyCategory: 'Taxi and ride-hailing', type: 'expense', amount: 19 },
+      ],
+      categories,
+      existingTransactions,
+      rules,
+    });
+
+    assert.equal(results.get('h1').source, 'history');
+    assert.equal(results.get('h1').categoryName, 'Lazer');
+    assert.equal(results.get('m1').source, 'rule');
+    assert.equal(results.get('m1').categoryName, 'Lazer');
+    assert.equal(results.get('p1').source, 'pluggy');
+    assert.equal(results.get('p1').categoryName, 'Alimentação');
+    assert.equal(results.get('p2').source, 'pluggy');
+    assert.equal(results.get('p2').categoryName, 'Transporte');
+  });
+
+  it('usa fallback Gemini quando configurado, rejeita categoria inválida e trata erro 500', async () => {
+    let shouldFail = false;
+    const mockGemini = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        if (shouldFail) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'boom' }));
+          return;
+        }
+        const payload = JSON.stringify([
+          { id: 'ai-ok', category: 'Saúde' },
+          { id: 'ai-invalid', category: 'Categoria Inexistente' },
+        ]);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: payload }] } }],
+          })
+        );
+      });
+    });
+
+    const geminiUrl = await listenServer(mockGemini);
+    try {
+      const okOut = await classifyTransactionsBatch({
+        items: [
+          { key: 'ai-ok', title: 'Estabelecimento Alfa XYZ', rawDescription: '', merchantName: 'Estabelecimento Alfa XYZ', payerName: '', pluggyCategory: '', type: 'expense', amount: 200 },
+          { key: 'ai-invalid', title: 'Loja Misteriosa 123', rawDescription: '', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 30 },
+        ],
+        categories,
+        geminiConfig: { apiKey: 'test-key', model: 'gemini-2.5-flash' },
+        geminiBaseUrl: geminiUrl,
+      });
+
+      assert.equal(okOut.results.get('ai-ok').source, 'ai');
+      assert.equal(okOut.results.get('ai-ok').categoryName, 'Saúde');
+      assert.equal(okOut.learnedAiRules.length, 1);
+      assert.equal(okOut.results.get('ai-invalid').source, 'fallback');
+      assert.equal(okOut.results.get('ai-invalid').categoryName, 'Outros');
+
+      shouldFail = true;
+      const errOut = await classifyTransactionsBatch({
+        items: [
+          { key: 'ai-err', title: 'Outro Nome Misterioso', rawDescription: '', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 40 },
+        ],
+        categories,
+        geminiConfig: { apiKey: 'test-key', model: 'gemini-2.5-flash' },
+        geminiBaseUrl: geminiUrl,
+      });
+
+      assert.equal(errOut.results.get('ai-err').source, 'fallback');
+      assert.equal(errOut.results.get('ai-err').categoryName, 'Outros');
+      assert.ok(errOut.warnings.length > 0);
+    } finally {
+      await closeServer(mockGemini);
+    }
+  });
+});
+
+describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
+  let mockPluggy;
+  let pluggyBaseUrl;
+  let tempDir;
+
+  before(async () => {
+    tempDir = makeTempDir('financeiro-pluggy-test-');
+    clearAuthCache();
+
+    mockPluggy = http.createServer((req, res) => {
+      const url = new URL(req.url || '/', 'http://127.0.0.1');
+
+      if (req.method === 'POST' && url.pathname === '/auth') {
+        let body = '';
+        req.on('data', (c) => (body += c));
+        req.on('end', () => {
+          const parsed = JSON.parse(body || '{}');
+          if (parsed.clientId === 'cid-ok' && parsed.clientSecret === 'csec-ok') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ apiKey: 'fake-api-key-123' }));
+          } else {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ message: 'Invalid credentials' }));
+          }
+        });
+        return;
+      }
+
+      if (req.headers['x-api-key'] !== 'fake-api-key-123') {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: 'Forbidden' }));
+        return;
+      }
+
+      if (url.pathname === '/items/item-1') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            id: 'item-1',
+            status: 'UPDATED',
+            executionStatus: 'SUCCESS',
+            connector: { name: 'MeuPluggy' },
+          })
+        );
+        return;
+      }
+
+      if (url.pathname === '/accounts') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            results: [
+              { id: 'acc-bank', type: 'BANK', name: 'Conta do Nubank', balance: 1200.5, currencyCode: 'BRL' },
+              { id: 'acc-card', type: 'CREDIT', name: 'Cartão Nubank', balance: 450.0, currencyCode: 'BRL' },
+            ],
+          })
+        );
+        return;
+      }
+
+      if (url.pathname === '/v2/transactions') {
+        const accountId = url.searchParams.get('accountId');
+        const after = url.searchParams.get('after');
+
+        if (accountId === 'acc-bank' && !after) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              results: [
+                {
+                  id: 'tx-bank-1',
+                  date: '2026-12-10T10:00:00.000Z',
+                  description: 'Transferência enviada pelo Pix - UBER',
+                  amount: -24.5,
+                  type: 'DEBIT',
+                  status: 'POSTED',
+                },
+                {
+                  id: 'tx-bank-filter-1',
+                  date: '2026-12-11T10:00:00.000Z',
+                  description: 'Pagamento de fatura',
+                  amount: -450,
+                  type: 'DEBIT',
+                  status: 'POSTED',
+                },
+                {
+                  id: 'tx-bank-filter-2',
+                  date: '2026-12-11T11:00:00.000Z',
+                  description: 'Aplicação RDB Caixinha',
+                  amount: -300,
+                  type: 'DEBIT',
+                  status: 'POSTED',
+                },
+              ],
+              next: `?accountId=acc-bank&after=page2`,
+            })
+          );
+          return;
+        }
+
+        if (accountId === 'acc-bank' && after === 'page2') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              results: [
+                {
+                  id: 'tx-bank-2',
+                  date: '2026-12-12T12:00:00.000Z',
+                  description: 'Transferência recebida pelo Pix - Natalia Silva',
+                  paymentData: { payer: { name: 'Natalia Silva' } },
+                  amount: 500,
+                  type: 'CREDIT',
+                  status: 'POSTED',
+                },
+              ],
+              next: null,
+            })
+          );
+          return;
+        }
+
+        if (accountId === 'acc-card') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              results: [
+                {
+                  id: 'tx-card-1',
+                  date: '2026-12-13T14:00:00.000Z',
+                  description: 'KABUM',
+                  amount: 350.0,
+                  type: 'DEBIT',
+                  status: 'POSTED',
+                  creditCardMetadata: {
+                    installmentNumber: 2,
+                    totalInstallments: 6,
+                    purchaseDate: '2026-11-13T14:00:00.000Z',
+                  },
+                },
+                {
+                  id: 'tx-card-2',
+                  date: '2026-12-14T15:00:00.000Z',
+                  description: 'XPTO SERVICOS LTDA',
+                  amount: 80.0,
+                  type: 'DEBIT',
+                  status: 'POSTED',
+                  category: 'Eating out',
+                },
+              ],
+              next: null,
+            })
+          );
+          return;
+        }
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+
+    pluggyBaseUrl = await listenServer(mockPluggy);
+  });
+
+  after(async () => {
+    await closeServer(mockPluggy);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('sincroniza conta e cartão com paginação cursor, filtros, parcelas e idempotência', async () => {
+    savePluggyConfig(tempDir, {
+      clientId: 'cid-ok',
+      clientSecret: 'csec-ok',
+      itemId: 'item-1',
+      syncDays: 90,
+      ignoreCreditCardPayments: true,
+      ignoreInternalTransfers: true,
+    });
+
+    const db = {
+      categories: makeCategories(),
+      transactions: [],
+      fixedExpenses: [],
+      fixedExpensePayments: [],
+    };
+
+    const first = await syncPluggyNow({ db, dataDir: tempDir, baseUrl: pluggyBaseUrl });
+    assert.equal(first.fetched, 6);
+    assert.equal(first.imported, 4);
+    assert.equal(first.skippedFiltered, 2);
+    assert.equal(first.skippedDuplicates, 0);
+    assert.equal(db.transactions.length, 4);
+
+    const uber = db.transactions.find((t) => t.external_id === 'pluggy:tx-bank-1');
+    assert.ok(uber);
+    assert.equal(uber.type, 'expense');
+    assert.equal(uber.amount, 24.5);
+    assert.equal(uber.category_id, findCatId(db.categories, 'Transporte', 'expense'));
+
+    const natalia = db.transactions.find((t) => t.external_id === 'pluggy:tx-bank-2');
+    assert.ok(natalia);
+    assert.equal(natalia.type, 'income');
+    assert.equal(natalia.amount, 500);
+    assert.equal(natalia.category_id, findCatId(db.categories, 'Natália', 'income'));
+
+    const kabum = db.transactions.find((t) => t.external_id === 'pluggy:tx-card-1');
+    assert.ok(kabum);
+    assert.equal(kabum.type, 'expense');
+    assert.equal(kabum.amount, 350);
+    assert.equal(kabum.is_installment, true);
+    assert.equal(kabum.installment_number, 2);
+    assert.equal(kabum.installment_total, 6);
+    assert.match(kabum.installment_group_id, /^[0-9a-f-]{36}$/);
+    assert.equal(kabum.category_id, findCatId(db.categories, 'Compras', 'expense'));
+
+    const xpto = db.transactions.find((t) => t.external_id === 'pluggy:tx-card-2');
+    assert.ok(xpto);
+    assert.equal(xpto.classification_source, 'pluggy');
+    assert.equal(xpto.category_id, findCatId(db.categories, 'Alimentação', 'expense'));
+
+    // 2ª sincronização deve ser 100% idempotente
+    const second = await syncPluggyNow({ db, dataDir: tempDir, baseUrl: pluggyBaseUrl });
+    assert.equal(second.imported, 0);
+    assert.equal(second.skippedDuplicates, 4);
+    assert.equal(db.transactions.length, 4);
+  });
+});
+
+describe('API do servidor local (segurança, aprendizado automático e reclassificação)', () => {
+  let tempDir;
+  let serverUrl;
+  let localServer;
+
+  before(async () => {
+    tempDir = makeTempDir('financeiro-server-test-');
+    process.env.FINANCEIRO_DATA_DIR = tempDir;
+    process.env.PLUGGY_DISABLE_AUTO_SYNC = '1';
+    const mod = await import(`../server/local-server.mjs?test=${Date.now()}`);
+    localServer = mod.server;
+    serverUrl = await listenServer(localServer);
+  });
+
+  after(async () => {
+    await closeServer(localServer);
+    delete process.env.FINANCEIRO_DATA_DIR;
+    delete process.env.PLUGGY_DISABLE_AUTO_SYNC;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('nunca expõe clientSecret nem geminiApiKey em GET /api/pluggy/status', async () => {
+    const putRes = await fetch(`${serverUrl}/api/pluggy/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        clientId: 'client-id-super-1234',
+        clientSecret: 'super-secret-value-9876',
+        itemId: 'item-id-5555',
+        geminiApiKey: 'AIzaSySecretKey-4321',
+      }),
+    });
+    assert.equal(putRes.status, 200);
+    const rawPut = await putRes.text();
+    assert.ok(!rawPut.includes('super-secret-value-9876'));
+    assert.ok(!rawPut.includes('AIzaSySecretKey-4321'));
+
+    const statusRes = await fetch(`${serverUrl}/api/pluggy/status`);
+    assert.equal(statusRes.status, 200);
+    const rawStatus = await statusRes.text();
+    assert.ok(!rawStatus.includes('super-secret-value-9876'));
+    assert.ok(!rawStatus.includes('AIzaSySecretKey-4321'));
+
+    const status = JSON.parse(rawStatus);
+    assert.equal(status.configured, true);
+    assert.equal(status.hasClientSecret, true);
+    assert.equal(status.clientSecretHint, '••••9876');
+    assert.equal(status.hasGeminiKey, true);
+    assert.equal(status.geminiKeyHint, '••••4321');
+  });
+
+  it('aprende regra ao alterar categoria via PATCH e reclassifica Outros', async () => {
+    const state = await (await fetch(`${serverUrl}/api/state`)).json();
+    const catOutros = state.categories.find((c) => c.type === 'expense' && c.name === 'Outros');
+    const catSaude = state.categories.find((c) => c.type === 'expense' && c.name === 'Saúde');
+
+    const createRes = await fetch(`${serverUrl}/api/transactions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Laboratório Nova Vida',
+        amount: 120,
+        type: 'expense',
+        category_id: catOutros.id,
+        date: '2026-12-15',
+        notes: 'Nubank · Cartão · Revisar categoria',
+        source: 'pluggy',
+        classification_source: 'fallback',
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const tx = await createRes.json();
+
+    const patchRes = await fetch(`${serverUrl}/api/transactions/${tx.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category_id: catSaude.id }),
+    });
+    assert.equal(patchRes.status, 200);
+
+    const rules = loadClassifierRules(tempDir);
+    const learned = rules.find((r) => r.pattern === 'laboratorio nova vida');
+    assert.ok(learned);
+    assert.equal(learned.source, 'learned');
+    assert.equal(learned.categoryName, 'Saúde');
+
+    // Adiciona outro item em "Outros" e testa /api/classifier/reclassify
+    addClassifierRule(tempDir, {
+      pattern: 'cantina da maria',
+      type: 'expense',
+      categoryName: 'Alimentação',
+      source: 'manual',
+    });
+
+    await fetch(`${serverUrl}/api/transactions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Cantina da Maria',
+        amount: 22,
+        type: 'expense',
+        category_id: catOutros.id,
+        date: '2026-12-16',
+        notes: 'Nubank · Conta · Revisar categoria',
+      }),
+    });
+
+    const reclassifyRes = await fetch(`${serverUrl}/api/classifier/reclassify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(reclassifyRes.status, 200);
+    const reclassifyData = await reclassifyRes.json();
+    assert.equal(reclassifyData.updatedCount, 1);
+
+    const afterState = await (await fetch(`${serverUrl}/api/state`)).json();
+    const cantina = afterState.transactions.find((t) => t.title === 'Cantina da Maria');
+    assert.ok(cantina);
+    assert.equal(cantina.notes, 'Nubank · Conta · Auto (Regras)');
+  });
+
+  it('reclassifyUncategorizedTransactions funciona também direto no módulo', async () => {
+    const categories = makeCategories();
+    const catOutros = findCatId(categories, 'Outros', 'expense');
+    const localDb = {
+      categories,
+      transactions: [
+        {
+          id: 'tx-rec-1',
+          title: 'Drogasil',
+          amount: 40,
+          type: 'expense',
+          category_id: catOutros,
+          date: '2026-12-10',
+          notes: 'Nubank · Cartão · Revisar categoria',
+        },
+      ],
+    };
+    const res = await reclassifyUncategorizedTransactions({ db: localDb, dataDir: tempDir });
+    assert.equal(res.updatedCount, 1);
+    assert.equal(localDb.transactions[0].category_id, findCatId(categories, 'Saúde', 'expense'));
+  });
+});
+
+describe('Configuração Android e workflow GitHub Actions', () => {
+  it('app.json define package e versionCode para Android', () => {
+    const appJson = JSON.parse(fs.readFileSync(path.resolve('app.json'), 'utf8'));
+    assert.equal(appJson.expo.android.package, 'com.financeiro.app');
+    assert.ok(Number.isInteger(appJson.expo.android.versionCode));
+    assert.equal(appJson.expo.ios.bundleIdentifier, 'com.financeiro.app');
+  });
+
+  it('workflow build-android-apk.yml contém gatilho main, prebuild, assembleRelease e publicação', () => {
+    const wfPath = path.resolve('.github/workflows/build-android-apk.yml');
+    assert.ok(fs.existsSync(wfPath), 'Workflow .github/workflows/build-android-apk.yml não encontrado');
+    const content = fs.readFileSync(wfPath, 'utf8');
+    assert.match(content, /branches:\s*\[\s*main\s*\]/);
+    assert.match(content, /npx expo prebuild --platform android/);
+    assert.match(content, /\.\/gradlew assembleRelease/);
+    assert.match(content, /actions\/upload-artifact@v4/);
+    assert.match(content, /gh release (create|edit|upload)/);
+  });
+});

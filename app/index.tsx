@@ -1,0 +1,742 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import {
+  ArrowRight,
+  Copy,
+  HardDrive,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  X,
+} from 'lucide-react-native';
+import { CategoryIcon } from '@/components/CategoryIcon';
+import { MonthSelector } from '@/components/MonthSelector';
+import { RepeatIncomeModal } from '@/components/RepeatIncomeModal';
+import { BudgetSplitBar } from '@/components/charts/BudgetSplitBar';
+import { CategoryDonutChart } from '@/components/charts/CategoryDonutChart';
+import { MonthlyEvolutionChart } from '@/components/charts/MonthlyEvolutionChart';
+import { useFinance } from '@/hooks/useFinance';
+import { useResponsive } from '@/hooks/useResponsive';
+import { colors, radii, tabularNumsStyle } from '@/theme/tokens';
+import { formatBRL } from '@/utils/currency';
+import { isoToBrDate } from '@/utils/dates';
+import { formatTransactionDisplayTitle } from '@/utils/installments';
+
+export default function DashboardScreen() {
+  const router = useRouter();
+  const { isMobile, isDesktop } = useResponsive();
+  const {
+    selectedMonth,
+    goToPrevMonth,
+    goToNextMonth,
+    goToCurrentMonth,
+    monthlySummary,
+    categoryBreakdown,
+    evolutionSeries,
+    monthTransactions,
+    transactions,
+    fixedExpenses,
+    categoriesMap,
+    storageBackend,
+    loading,
+    refreshing,
+    error,
+    refreshAll,
+    openQuickEntry,
+    loadDemoDataAction,
+    openSupabaseGuide,
+  } = useFinance();
+
+  const [repeatModalVisible, setRepeatModalVisible] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [loadingDemo, setLoadingDemo] = useState(false);
+
+  const showLocalWelcome =
+    !loading &&
+    !bannerDismissed &&
+    storageBackend !== 'supabase' &&
+    transactions.length === 0 &&
+    fixedExpenses.length === 0;
+
+  const handleLoadDemo = async () => {
+    setLoadingDemo(true);
+    try {
+      await loadDemoDataAction();
+    } finally {
+      setLoadingDemo(false);
+    }
+  };
+
+  const recentTransactions = useMemo(
+    () => monthTransactions.slice(0, 5),
+    [monthTransactions]
+  );
+
+  const variableTotal =
+    monthlySummary.eventualExpenses + monthlySummary.installmentExpenses;
+
+  const balanceColor =
+    monthlySummary.balance > 0
+      ? colors.positive
+      : monthlySummary.balance < 0
+        ? colors.negative
+        : colors.textPrimary;
+
+  return (
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={[
+        styles.container,
+        isDesktop && styles.containerDesktop,
+        !isDesktop && styles.containerMobile,
+      ]}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => void refreshAll()}
+          tintColor={colors.textPrimary}
+        />
+      }
+    >
+      {/* Cabeçalho */}
+      <View style={[styles.header, isMobile && styles.headerMobile]}>
+        <View style={styles.headerTitleBlock}>
+          <Text style={styles.pageTitle}>Resumo</Text>
+          <MonthSelector
+            monthKey={selectedMonth}
+            onPrev={goToPrevMonth}
+            onNext={goToNextMonth}
+            onResetToday={goToCurrentMonth}
+            compact={isMobile}
+          />
+        </View>
+
+        <View style={styles.headerActions}>
+          <Pressable
+            onPress={() => setRepeatModalVisible(true)}
+            style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedMuted]}
+          >
+            <Copy size={14} color={colors.textPrimary} strokeWidth={1.75} />
+            <Text style={styles.secondaryBtnText}>Repetir receitas</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => openQuickEntry({ initialMode: 'income' })}
+            style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedMuted]}
+          >
+            <Plus size={14} color={colors.textPrimary} strokeWidth={2} />
+            <Text style={styles.secondaryBtnText}>Receita</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {/* Banner discreto de Modo Local quando ainda não há dados */}
+      {showLocalWelcome && (
+        <View style={styles.localBanner}>
+          <View style={styles.localBannerTop}>
+            <View style={styles.localBannerTitleRow}>
+              <HardDrive size={15} color={colors.textPrimary} strokeWidth={1.75} />
+              <Text style={styles.localBannerTitle}>Modo local ativo</Text>
+            </View>
+            <Pressable
+              accessibilityLabel="Fechar aviso"
+              hitSlop={8}
+              onPress={() => setBannerDismissed(true)}
+            >
+              <X size={16} color={colors.textMuted} strokeWidth={1.75} />
+            </Pressable>
+          </View>
+          <Text style={styles.localBannerText}>
+            {storageBackend === 'local-server'
+              ? 'Seus dados ficam salvos localmente em data/financeiro.json neste computador, sem precisar de conta ou Supabase.'
+              : 'Seus dados ficam salvos apenas neste dispositivo, sem precisar configurar o Supabase.'}
+          </Text>
+          <View style={styles.localBannerActions}>
+            <Pressable
+              disabled={loadingDemo}
+              onPress={() => void handleLoadDemo()}
+              style={({ pressed }) => [styles.demoBtn, pressed && styles.pressedDark]}
+            >
+              {loadingDemo ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <>
+                  <Sparkles size={14} color="#FFFFFF" strokeWidth={1.75} />
+                  <Text style={styles.demoBtnText}>Carregar dados de exemplo</Text>
+                </>
+              )}
+            </Pressable>
+            <Pressable
+              onPress={openSupabaseGuide}
+              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedMuted]}
+            >
+              <Text style={styles.secondaryBtnText}>Configurar Supabase</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
+
+      {/* Erro */}
+      {error && (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorBannerText}>{error}</Text>
+          <Pressable
+            onPress={() => void refreshAll()}
+            style={({ pressed }) => [styles.retryInlineBtn, pressed && styles.pressedMuted]}
+          >
+            <RefreshCw size={13} color={colors.negative} strokeWidth={1.75} />
+            <Text style={styles.retryInlineText}>Tentar novamente</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {loading ? (
+        <View style={styles.loadingBox}>
+          <ActivityIndicator size="small" color={colors.textPrimary} />
+          <Text style={styles.loadingText}>Carregando resumo do mês...</Text>
+        </View>
+      ) : (
+        <>
+          {/* Grid de 3 KPI Cards */}
+          <View style={[styles.kpiGrid, isMobile && styles.kpiGridMobile]}>
+            {/* Receitas */}
+            <View style={styles.kpiCard}>
+              <Text style={styles.kpiLabel}>Receitas</Text>
+              <Text
+                style={[
+                  styles.kpiValue,
+                  tabularNumsStyle,
+                  monthlySummary.totalIncome > 0 && { color: colors.positive },
+                ]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {formatBRL(monthlySummary.totalIncome)}
+              </Text>
+              {monthlySummary.totalIncome === 0 ? (
+                <Pressable
+                  onPress={() => setRepeatModalVisible(true)}
+                  hitSlop={4}
+                >
+                  <Text style={styles.kpiActionLink}>Repetir do mês anterior →</Text>
+                </Pressable>
+              ) : (
+                <Text style={styles.kpiSub}>Entradas registradas no mês</Text>
+              )}
+            </View>
+
+            {/* Gastos Totais */}
+            <View style={styles.kpiCard}>
+              <Text style={styles.kpiLabel}>Gastos Totais</Text>
+              <Text
+                style={[styles.kpiValue, tabularNumsStyle]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {formatBRL(monthlySummary.totalExpenses)}
+              </Text>
+              <Text style={[styles.kpiSub, tabularNumsStyle]} numberOfLines={1}>
+                Fixos {formatBRL(monthlySummary.fixedExpensesTotal)} · Var.{' '}
+                {formatBRL(variableTotal)}
+              </Text>
+            </View>
+
+            {/* Saldo Mensal */}
+            <View style={styles.kpiCard}>
+              <Text style={styles.kpiLabel}>Saldo Mensal</Text>
+              <Text
+                style={[styles.kpiValue, tabularNumsStyle, { color: balanceColor }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {formatBRL(monthlySummary.balance)}
+              </Text>
+              <Text style={styles.kpiSub}>Receitas − Gastos totais</Text>
+            </View>
+          </View>
+
+          {/* Grid 2 colunas: Fixos vs Variáveis + Evolução 6 meses */}
+          <View style={[styles.twoColGrid, isMobile && styles.columnStack]}>
+            <View style={[styles.card, !isMobile && styles.cardHalf]}>
+              <View style={styles.cardHeader}>
+                <Text style={styles.cardTitle}>Fixos vs. Eventuais e Parcelados</Text>
+                <Pressable
+                  onPress={() => router.replace('/fixos')}
+                  style={({ pressed }) => [styles.cardLinkBtn, pressed && styles.pressedMuted]}
+                >
+                  <Text style={styles.cardLinkText}>Ver fixos</Text>
+                  <ArrowRight size={13} color={colors.textSecondary} strokeWidth={1.75} />
+                </Pressable>
+              </View>
+
+              <BudgetSplitBar
+                fixedTotal={monthlySummary.fixedExpensesTotal}
+                installmentTotal={monthlySummary.installmentExpenses}
+                eventualTotal={monthlySummary.eventualExpenses}
+                incomeTotal={monthlySummary.totalIncome}
+              />
+
+              {monthlySummary.fixedTotalCount > 0 && (
+                <View style={styles.fixedQuickStatus}>
+                  <Text style={[styles.fixedQuickText, tabularNumsStyle]}>
+                    {monthlySummary.fixedPaidCount} de {monthlySummary.fixedTotalCount} fixos
+                    pagos
+                  </Text>
+                  <Text style={[styles.fixedQuickPending, tabularNumsStyle]}>
+                    {monthlySummary.fixedPendingTotal > 0
+                      ? `Pendente ${formatBRL(monthlySummary.fixedPendingTotal)}`
+                      : 'Tudo pago'}
+                  </Text>
+                </View>
+              )}
+            </View>
+
+            <View style={[styles.card, !isMobile && styles.cardHalf]}>
+              <View style={styles.cardHeader}>
+                <Text style={styles.cardTitle}>Evolução mensal (6 meses)</Text>
+              </View>
+              <MonthlyEvolutionChart
+                points={evolutionSeries}
+                selectedMonthKey={selectedMonth}
+              />
+            </View>
+          </View>
+
+          {/* Consumo por categoria */}
+          <View style={styles.card}>
+            <View style={styles.cardHeader}>
+              <Text style={styles.cardTitle}>Consumo por categoria</Text>
+              <Text style={styles.cardMeta}>Fixos + eventuais + parcelados</Text>
+            </View>
+            <CategoryDonutChart
+              items={categoryBreakdown}
+              total={monthlySummary.totalExpenses}
+            />
+          </View>
+
+          {/* Últimos lançamentos */}
+          <View style={styles.card}>
+            <View style={styles.cardHeader}>
+              <Text style={styles.cardTitle}>Últimos lançamentos</Text>
+              <Pressable
+                onPress={() => router.replace('/extrato')}
+                style={({ pressed }) => [styles.cardLinkBtn, pressed && styles.pressedMuted]}
+              >
+                <Text style={styles.cardLinkText}>Ver extrato completo</Text>
+                <ArrowRight size={13} color={colors.textSecondary} strokeWidth={1.75} />
+              </Pressable>
+            </View>
+
+            {recentTransactions.length === 0 ? (
+              <View style={styles.emptyRecent}>
+                <Text style={styles.emptyRecentText}>
+                  Nenhum lançamento eventual, parcelado ou receita neste mês.
+                </Text>
+                <Pressable
+                  onPress={() => openQuickEntry({ initialMode: 'eventual' })}
+                  style={({ pressed }) => [styles.emptyCta, pressed && styles.pressedDark]}
+                >
+                  <Plus size={15} color="#FFFFFF" strokeWidth={2} />
+                  <Text style={styles.emptyCtaText}>Registrar primeiro gasto</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View style={styles.recentList}>
+                {recentTransactions.map((tx, idx) => {
+                  const cat = categoriesMap.get(tx.category_id);
+                  const isIncome = tx.type === 'income';
+                  return (
+                    <Pressable
+                      key={tx.id}
+                      onPress={() => openQuickEntry({ editingTransaction: tx })}
+                      style={({ pressed }) => [
+                        styles.recentRow,
+                        idx > 0 && styles.recentRowBorder,
+                        pressed && styles.pressedSubtle,
+                      ]}
+                    >
+                      <View style={styles.recentIconWrap}>
+                        <CategoryIcon
+                          name={cat?.icon}
+                          size={16}
+                          color={colors.textSecondary}
+                        />
+                      </View>
+                      <View style={styles.recentBody}>
+                        <Text style={styles.recentTitle} numberOfLines={1}>
+                          {formatTransactionDisplayTitle(tx)}
+                        </Text>
+                        <Text style={styles.recentMeta} numberOfLines={1}>
+                          {cat?.name ?? 'Sem categoria'} · {isoToBrDate(tx.date).slice(0, 5)}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.recentAmount,
+                          tabularNumsStyle,
+                          isIncome && { color: colors.positive },
+                        ]}
+                      >
+                        {isIncome ? '+' : '−'} {formatBRL(tx.amount)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        </>
+      )}
+
+      <RepeatIncomeModal
+        visible={repeatModalVisible}
+        onClose={() => setRepeatModalVisible(false)}
+      />
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  scroll: {
+    flex: 1,
+    backgroundColor: colors.bg,
+  },
+  container: {
+    gap: 16,
+  },
+  containerDesktop: {
+    paddingHorizontal: 28,
+    paddingVertical: 26,
+  },
+  containerMobile: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 96,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    flexWrap: 'wrap',
+  },
+  headerMobile: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+  },
+  headerTitleBlock: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+  },
+  pageTitle: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: colors.textPrimary,
+    letterSpacing: -0.4,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  secondaryBtn: {
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  secondaryBtnText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.textPrimary,
+  },
+  errorBanner: {
+    borderWidth: 1,
+    borderColor: colors.negativeBorder,
+    backgroundColor: colors.negativeBg,
+    borderRadius: radii.lg,
+    padding: 12,
+    gap: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+  },
+  errorBannerText: {
+    fontSize: 13,
+    color: colors.negative,
+    flex: 1,
+  },
+  retryInlineBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.negativeBorder,
+    backgroundColor: colors.surface,
+  },
+  retryInlineText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.negative,
+  },
+  loadingBox: {
+    paddingVertical: 60,
+    alignItems: 'center',
+    gap: 10,
+  },
+  loadingText: {
+    fontSize: 13,
+    color: colors.textSecondary,
+  },
+  kpiGrid: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  kpiGridMobile: {
+    flexDirection: 'column',
+  },
+  kpiCard: {
+    flex: 1,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.lg,
+    padding: 18,
+    gap: 6,
+  },
+  kpiLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  kpiValue: {
+    fontSize: 26,
+    fontWeight: '700',
+    color: colors.textPrimary,
+    letterSpacing: -0.5,
+  },
+  kpiSub: {
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  kpiActionLink: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  twoColGrid: {
+    flexDirection: 'row',
+    gap: 14,
+    alignItems: 'stretch',
+  },
+  columnStack: {
+    flexDirection: 'column',
+  },
+  card: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.lg,
+    padding: 18,
+    gap: 14,
+  },
+  cardHalf: {
+    flex: 1,
+    minWidth: 0,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    flexWrap: 'wrap',
+  },
+  cardTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  cardMeta: {
+    fontSize: 12,
+    color: colors.textMuted,
+  },
+  cardLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    borderRadius: radii.sm,
+  },
+  cardLinkText: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: colors.textSecondary,
+  },
+  fixedQuickStatus: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingTop: 10,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  fixedQuickText: {
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  fixedQuickPending: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  emptyRecent: {
+    paddingVertical: 20,
+    alignItems: 'center',
+    gap: 12,
+  },
+  emptyRecentText: {
+    fontSize: 13,
+    color: colors.textSecondary,
+    textAlign: 'center',
+  },
+  emptyCta: {
+    height: 38,
+    paddingHorizontal: 14,
+    borderRadius: radii.md,
+    backgroundColor: colors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  emptyCtaText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#FFFFFF',
+  },
+  recentList: {
+    gap: 0,
+  },
+  recentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 4,
+    borderRadius: radii.sm,
+  },
+  recentRowBorder: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  recentIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: radii.md,
+    backgroundColor: colors.surfaceMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recentBody: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  recentTitle: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: colors.textPrimary,
+  },
+  recentMeta: {
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  recentAmount: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  pressedMuted: {
+    backgroundColor: colors.surfaceMuted,
+  },
+  pressedSubtle: {
+    backgroundColor: colors.surfaceSubtle,
+  },
+  pressedDark: {
+    backgroundColor: colors.primaryHover,
+  },
+  localBanner: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.lg,
+    padding: 16,
+    gap: 10,
+  },
+  localBannerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  localBannerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  localBannerTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  localBannerText: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.textSecondary,
+  },
+  localBannerActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 2,
+  },
+  demoBtn: {
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: radii.md,
+    backgroundColor: colors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  demoBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#FFFFFF',
+  },
+});

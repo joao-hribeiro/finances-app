@@ -1,0 +1,290 @@
+import crypto from 'node:crypto';
+
+const DEFAULT_BASE_URL = 'https://api.pluggy.ai';
+const AUTH_TTL_MS = 90 * 60 * 1000; // 90 minutes (Pluggy tokens expire at ~2h)
+const MAX_PAGES = 30;
+const PAGE_SIZE = 500;
+const REQUEST_TIMEOUT_MS = 25000;
+
+const authCache = new Map();
+
+export function getPluggyBaseUrl(override) {
+  const raw = override || process.env.PLUGGY_API_BASE_URL || DEFAULT_BASE_URL;
+  return String(raw).replace(/\/+$/, '');
+}
+
+export function clearAuthCache() {
+  authCache.clear();
+}
+
+function buildAuthCacheKey(baseUrl, clientId, clientSecret) {
+  const secretHash = crypto.createHash('sha256').update(String(clientSecret)).digest('hex').slice(0, 12);
+  return `${baseUrl}:${clientId}:${secretHash}`;
+}
+
+async function fetchJson(url, options = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let res;
+  try {
+    res = await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new Error('Tempo esgotado ao comunicar com a API da Pluggy.');
+    }
+    throw new Error('Não foi possível conectar à API da Pluggy. Verifique sua internet.');
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  const text = await res.text();
+  let json = null;
+  if (text) {
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+  }
+
+  return { ok: res.ok, status: res.status, data: json, rawText: text };
+}
+
+function extractApiErrorMessage(response, fallback) {
+  if (response?.data && typeof response.data === 'object') {
+    if (typeof response.data.message === 'string' && response.data.message.trim()) {
+      return response.data.message.trim();
+    }
+    if (typeof response.data.error === 'string' && response.data.error.trim()) {
+      return response.data.error.trim();
+    }
+  }
+  return fallback;
+}
+
+export async function authenticate({ clientId, clientSecret, baseUrl }) {
+  const resolvedBase = getPluggyBaseUrl(baseUrl);
+  const id = String(clientId || '').trim();
+  const secret = String(clientSecret || '').trim();
+
+  if (!id || !secret) {
+    throw new Error('Credenciais do Meu Pluggy incompletas (informe Client ID e Client Secret).');
+  }
+
+  const cacheKey = buildAuthCacheKey(resolvedBase, id, secret);
+  const cached = authCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.apiKey;
+  }
+
+  const res = await fetchJson(`${resolvedBase}/auth`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clientId: id, clientSecret: secret }),
+  });
+
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('Client ID ou Client Secret inválidos na Pluggy.');
+  }
+  if (!res.ok) {
+    throw new Error(
+      extractApiErrorMessage(res, `Falha ao autenticar na Pluggy (HTTP ${res.status}).`)
+    );
+  }
+
+  const apiKey = res.data?.apiKey;
+  if (!apiKey || typeof apiKey !== 'string') {
+    throw new Error('Resposta de autenticação da Pluggy não retornou apiKey.');
+  }
+
+  authCache.set(cacheKey, {
+    apiKey,
+    expiresAt: Date.now() + AUTH_TTL_MS,
+  });
+
+  return apiKey;
+}
+
+export async function getItem(apiKey, itemId, baseUrl) {
+  const resolvedBase = getPluggyBaseUrl(baseUrl);
+  const cleanItemId = String(itemId || '').trim();
+  if (!cleanItemId) {
+    throw new Error('PLUGGY_ITEM_ID não informado.');
+  }
+
+  const res = await fetchJson(`${resolvedBase}/items/${encodeURIComponent(cleanItemId)}`, {
+    method: 'GET',
+    headers: { 'X-API-KEY': apiKey },
+  });
+
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('Acesso negado ao consultar o Item na Pluggy. Verifique suas credenciais.');
+  }
+  if (res.status === 404) {
+    throw new Error('Item do Meu Pluggy não encontrado. Confira o PLUGGY_ITEM_ID no Dashboard.');
+  }
+  if (!res.ok) {
+    throw new Error(
+      extractApiErrorMessage(res, `Erro ao consultar conexão na Pluggy (HTTP ${res.status}).`)
+    );
+  }
+
+  const item = res.data || {};
+  return {
+    id: String(item.id || cleanItemId),
+    status: item.status ? String(item.status) : null,
+    executionStatus: item.executionStatus ? String(item.executionStatus) : null,
+    connectorName: item.connector?.name ? String(item.connector.name) : null,
+    lastUpdatedAt: item.lastUpdatedAt ? String(item.lastUpdatedAt) : null,
+  };
+}
+
+export async function listAccounts(apiKey, itemId, baseUrl) {
+  const resolvedBase = getPluggyBaseUrl(baseUrl);
+  const cleanItemId = String(itemId || '').trim();
+  if (!cleanItemId) {
+    throw new Error('PLUGGY_ITEM_ID não informado.');
+  }
+
+  const url = `${resolvedBase}/accounts?itemId=${encodeURIComponent(cleanItemId)}`;
+  const res = await fetchJson(url, {
+    method: 'GET',
+    headers: { 'X-API-KEY': apiKey },
+  });
+
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('Acesso negado ao listar contas na Pluggy.');
+  }
+  if (!res.ok) {
+    throw new Error(
+      extractApiErrorMessage(res, `Erro ao listar contas na Pluggy (HTTP ${res.status}).`)
+    );
+  }
+
+  const rawResults = Array.isArray(res.data?.results)
+    ? res.data.results
+    : Array.isArray(res.data)
+      ? res.data
+      : [];
+
+  return rawResults.map((acc) => ({
+    id: String(acc.id),
+    type: String(acc.type || 'BANK').toUpperCase(),
+    subtype: acc.subtype ? String(acc.subtype) : null,
+    name: String(acc.name || acc.marketingName || 'Conta'),
+    marketingName: acc.marketingName ? String(acc.marketingName) : null,
+    number: acc.number ? String(acc.number) : null,
+    balance:
+      typeof acc.balance === 'number' && Number.isFinite(acc.balance) ? acc.balance : null,
+    currencyCode: acc.currencyCode ? String(acc.currencyCode) : 'BRL',
+  }));
+}
+
+function resolveNextUrl(baseUrl, nextValue) {
+  const next = String(nextValue || '').trim();
+  if (!next) return null;
+  if (next.startsWith('http://') || next.startsWith('https://')) {
+    return next;
+  }
+  if (next.startsWith('?')) {
+    return `${baseUrl}/v2/transactions${next}`;
+  }
+  if (next.startsWith('/')) {
+    return `${baseUrl}${next}`;
+  }
+  return `${baseUrl}/v2/transactions?${next}`;
+}
+
+async function listTransactionsLegacy(apiKey, accountId, { from, to, baseUrl }) {
+  const resolvedBase = getPluggyBaseUrl(baseUrl);
+  const all = [];
+  let page = 1;
+  let totalPages = 1;
+
+  while (page <= totalPages && page <= MAX_PAGES) {
+    const params = new URLSearchParams({
+      accountId: String(accountId),
+      page: String(page),
+      pageSize: String(PAGE_SIZE),
+    });
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+
+    const res = await fetchJson(`${resolvedBase}/transactions?${params.toString()}`, {
+      method: 'GET',
+      headers: { 'X-API-KEY': apiKey },
+    });
+
+    if (!res.ok) {
+      throw new Error(
+        extractApiErrorMessage(
+          res,
+          `Erro ao buscar transações (v1) na Pluggy (HTTP ${res.status}).`
+        )
+      );
+    }
+
+    const batch = Array.isArray(res.data?.results) ? res.data.results : [];
+    all.push(...batch);
+
+    const reportedTotalPages = Number(res.data?.totalPages);
+    totalPages = Number.isFinite(reportedTotalPages) && reportedTotalPages >= 1
+      ? reportedTotalPages
+      : page;
+    page += 1;
+  }
+
+  return all;
+}
+
+export async function listTransactions(apiKey, accountId, { from, to, baseUrl } = {}) {
+  const resolvedBase = getPluggyBaseUrl(baseUrl);
+  const initialParams = new URLSearchParams({
+    accountId: String(accountId),
+    pageSize: String(PAGE_SIZE),
+  });
+  if (from) initialParams.set('from', from);
+  if (to) initialParams.set('to', to);
+
+  let nextUrl = `${resolvedBase}/v2/transactions?${initialParams.toString()}`;
+  const seenUrls = new Set();
+  const all = [];
+  let pages = 0;
+
+  while (nextUrl && pages < MAX_PAGES) {
+    if (seenUrls.has(nextUrl)) break;
+    seenUrls.add(nextUrl);
+    pages += 1;
+
+    const res = await fetchJson(nextUrl, {
+      method: 'GET',
+      headers: { 'X-API-KEY': apiKey },
+    });
+
+    if (pages === 1 && (res.status === 404 || res.status === 405 || res.status === 501)) {
+      return listTransactionsLegacy(apiKey, accountId, { from, to, baseUrl: resolvedBase });
+    }
+
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('Acesso negado ao buscar transações na Pluggy.');
+    }
+    if (!res.ok) {
+      throw new Error(
+        extractApiErrorMessage(
+          res,
+          `Erro ao buscar transações na Pluggy (HTTP ${res.status}).`
+        )
+      );
+    }
+
+    const batch = Array.isArray(res.data?.results) ? res.data.results : [];
+    all.push(...batch);
+
+    nextUrl = res.data?.next ? resolveNextUrl(resolvedBase, res.data.next) : null;
+  }
+
+  return all;
+}
