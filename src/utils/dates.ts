@@ -1,3 +1,5 @@
+import type { DateRange, PeriodPreset } from '../types/finance';
+
 export const MONTH_NAMES_PT = [
   'Janeiro',
   'Fevereiro',
@@ -167,4 +169,255 @@ export function formatDateHeaderPt(isoDate: string): string {
   if (isoDate.slice(0, 10) === today) return `Hoje · ${datePart}`;
   if (isoDate.slice(0, 10) === yesterday) return `Ontem · ${datePart}`;
   return datePart;
+}
+
+export function parseIsoDate(isoDate: string): { year: number; month: number; day: number } | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate.trim());
+  if (!match) return null;
+  const year = parseInt(match[1], 10);
+  const month = parseInt(match[2], 10);
+  const day = parseInt(match[3], 10);
+  if (year < 1900 || year > 2100) return null;
+  if (month < 1 || month > 12) return null;
+  const maxDay = daysInMonth(year, month - 1);
+  if (day < 1 || day > maxDay) return null;
+  return { year, month, day };
+}
+
+export function toIsoDate(year: number, month: number, day: number): string {
+  return `${year}-${pad2(month)}-${pad2(day)}`;
+}
+
+export function addDaysToIsoDate(isoDate: string, deltaDays: number): string {
+  const parsed = parseIsoDate(isoDate);
+  if (!parsed) return isoDate;
+  const dt = new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day + deltaDays));
+  return toIsoDate(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+}
+
+export function diffDaysInclusive(startIso: string, endIso: string): number {
+  const start = parseIsoDate(startIso);
+  const end = parseIsoDate(endIso);
+  if (!start || !end) return 0;
+  const startMs = Date.UTC(start.year, start.month - 1, start.day);
+  const endMs = Date.UTC(end.year, end.month - 1, end.day);
+  if (endMs < startMs) return 0;
+  return Math.round((endMs - startMs) / 86400000) + 1;
+}
+
+export function getMonthKeysBetweenMonths(
+  startMonthKey: string,
+  endMonthKey: string,
+  maxMonths = 240
+): string[] {
+  if (startMonthKey > endMonthKey) return [];
+  const keys: string[] = [];
+  let cursor = startMonthKey;
+  let guard = 0;
+  while (cursor <= endMonthKey && guard < maxMonths) {
+    keys.push(cursor);
+    cursor = shiftMonthKey(cursor, 1);
+    guard += 1;
+  }
+  return keys;
+}
+
+export function getMonthKeysBetween(startIso: string, endIso: string): string[] {
+  if (!startIso || !endIso || startIso > endIso) return [];
+  return getMonthKeysBetweenMonths(
+    getMonthKeyFromIsoDate(startIso),
+    getMonthKeyFromIsoDate(endIso)
+  );
+}
+
+export function isFullMonthRange(startIso: string, endIso: string): boolean {
+  const start = parseIsoDate(startIso);
+  const end = parseIsoDate(endIso);
+  if (!start || !end) return false;
+  if (startIso > endIso) return false;
+  const lastDayOfEnd = daysInMonth(end.year, end.month - 1);
+  return start.day === 1 && end.day === lastDayOfEnd;
+}
+
+export function isSingleFullMonth(startIso: string, endIso: string): string | null {
+  if (!isFullMonthRange(startIso, endIso)) return null;
+  const startKey = getMonthKeyFromIsoDate(startIso);
+  const endKey = getMonthKeyFromIsoDate(endIso);
+  return startKey === endKey ? startKey : null;
+}
+
+const ORDERED_PRESETS: Exclude<PeriodPreset, 'custom'>[] = [
+  'this_month',
+  'last_month',
+  'last_7_days',
+  'last_30_days',
+  'last_3_months',
+  'last_6_months',
+  'this_year',
+  'last_year',
+];
+
+export function buildDateRangeForPreset(
+  preset: Exclude<PeriodPreset, 'custom'>,
+  referenceDateIso?: string
+): DateRange {
+  const today = referenceDateIso ? referenceDateIso.slice(0, 10) : getTodayIsoDate();
+  const parsedToday = parseIsoDate(today) ?? parseIsoDate(getTodayIsoDate())!;
+  const currentMonth = toIsoDate(parsedToday.year, parsedToday.month, 1).slice(0, 7);
+
+  switch (preset) {
+    case 'this_month': {
+      const { start, end } = getMonthRange(currentMonth);
+      return { startDate: start, endDate: end, preset };
+    }
+    case 'last_month': {
+      const { start, end } = getMonthRange(shiftMonthKey(currentMonth, -1));
+      return { startDate: start, endDate: end, preset };
+    }
+    case 'last_7_days': {
+      return { startDate: addDaysToIsoDate(today, -6), endDate: today, preset };
+    }
+    case 'last_30_days': {
+      return { startDate: addDaysToIsoDate(today, -29), endDate: today, preset };
+    }
+    case 'last_3_months': {
+      const start = getMonthRange(shiftMonthKey(currentMonth, -2)).start;
+      const end = getMonthRange(currentMonth).end;
+      return { startDate: start, endDate: end, preset };
+    }
+    case 'last_6_months': {
+      const start = getMonthRange(shiftMonthKey(currentMonth, -5)).start;
+      const end = getMonthRange(currentMonth).end;
+      return { startDate: start, endDate: end, preset };
+    }
+    case 'this_year': {
+      const start = `${parsedToday.year}-01-01`;
+      const end = getMonthRange(currentMonth).end;
+      return { startDate: start, endDate: end, preset };
+    }
+    case 'last_year': {
+      const prevYear = parsedToday.year - 1;
+      return { startDate: `${prevYear}-01-01`, endDate: `${prevYear}-12-31`, preset };
+    }
+  }
+}
+
+export function detectPresetForRange(
+  startDate: string,
+  endDate: string,
+  referenceDateIso?: string
+): PeriodPreset {
+  for (const preset of ORDERED_PRESETS) {
+    const candidate = buildDateRangeForPreset(preset, referenceDateIso);
+    if (candidate.startDate === startDate && candidate.endDate === endDate) {
+      return preset;
+    }
+  }
+  return 'custom';
+}
+
+export function shiftDateRange(
+  range: DateRange,
+  direction: -1 | 1,
+  referenceDateIso?: string
+): DateRange {
+  if (isFullMonthRange(range.startDate, range.endDate)) {
+    const startMonth = getMonthKeyFromIsoDate(range.startDate);
+    const endMonth = getMonthKeyFromIsoDate(range.endDate);
+    const monthCount = getMonthKeysBetweenMonths(startMonth, endMonth).length || 1;
+    const nextStartMonth = shiftMonthKey(startMonth, direction * monthCount);
+    const nextEndMonth = shiftMonthKey(endMonth, direction * monthCount);
+    const nextStart = getMonthRange(nextStartMonth).start;
+    const nextEnd = getMonthRange(nextEndMonth).end;
+    return {
+      startDate: nextStart,
+      endDate: nextEnd,
+      preset: detectPresetForRange(nextStart, nextEnd, referenceDateIso),
+    };
+  }
+
+  const days = diffDaysInclusive(range.startDate, range.endDate) || 1;
+  const nextStart = addDaysToIsoDate(range.startDate, direction * days);
+  const nextEnd = addDaysToIsoDate(range.endDate, direction * days);
+  return {
+    startDate: nextStart,
+    endDate: nextEnd,
+    preset: detectPresetForRange(nextStart, nextEnd, referenceDateIso),
+  };
+}
+
+export function formatDateRangeLabel(
+  range: DateRange,
+  options?: { compact?: boolean }
+): string {
+  const compact = Boolean(options?.compact);
+  const singleMonth = isSingleFullMonth(range.startDate, range.endDate);
+  if (singleMonth) {
+    return formatMonthLabel(singleMonth);
+  }
+  if (range.preset === 'last_7_days') return 'Últimos 7 dias';
+  if (range.preset === 'last_30_days') return 'Últimos 30 dias';
+
+  const start = parseIsoDate(range.startDate);
+  const end = parseIsoDate(range.endDate);
+  if (!start || !end) {
+    return `${isoToBrDate(range.startDate)} – ${isoToBrDate(range.endDate)}`;
+  }
+
+  if (isFullMonthRange(range.startDate, range.endDate)) {
+    if (start.year === end.year && start.month === 1 && end.month === 12) {
+      return `Ano ${start.year}`;
+    }
+    if (start.year === end.year) {
+      return `${MONTH_SHORT_PT[start.month - 1]} – ${MONTH_SHORT_PT[end.month - 1]} ${start.year}`;
+    }
+    const startKey = getMonthKeyFromIsoDate(range.startDate);
+    const endKey = getMonthKeyFromIsoDate(range.endDate);
+    return `${formatMonthShort(startKey, true)} – ${formatMonthShort(endKey, true)}`;
+  }
+
+  if (range.startDate === range.endDate) {
+    return isoToBrDate(range.startDate);
+  }
+
+  const d1 = pad2(start.day);
+  const m1 = pad2(start.month);
+  const d2 = pad2(end.day);
+  const m2 = pad2(end.month);
+
+  if (start.year === end.year) {
+    return compact
+      ? `${d1}/${m1} – ${d2}/${m2}`
+      : `${d1}/${m1} – ${d2}/${m2}/${start.year}`;
+  }
+  return `${d1}/${m1}/${String(start.year).slice(-2)} – ${d2}/${m2}/${String(end.year).slice(-2)}`;
+}
+
+export function formatDateRangeDetail(startDate: string, endDate: string): string {
+  if (startDate === endDate) return isoToBrDate(startDate);
+  return `${isoToBrDate(startDate)} a ${isoToBrDate(endDate)}`;
+}
+
+export function getCalendarGridDays(
+  year: number,
+  month1: number
+): Array<{ iso: string; day: number; inMonth: boolean }> {
+  const firstOfMonth = new Date(year, month1 - 1, 1);
+  const startWeekday = firstOfMonth.getDay(); // 0 = Sunday
+  const totalInMonth = daysInMonth(year, month1 - 1);
+  const totalCells = startWeekday + totalInMonth > 35 ? 42 : 35;
+
+  const cells: Array<{ iso: string; day: number; inMonth: boolean }> = [];
+  for (let i = 0; i < totalCells; i += 1) {
+    const dt = new Date(year, month1 - 1, 1 - startWeekday + i);
+    const cellYear = dt.getFullYear();
+    const cellMonth = dt.getMonth() + 1;
+    const cellDay = dt.getDate();
+    cells.push({
+      iso: toIsoDate(cellYear, cellMonth, cellDay),
+      day: cellDay,
+      inMonth: cellYear === year && cellMonth === month1,
+    });
+  }
+  return cells;
 }

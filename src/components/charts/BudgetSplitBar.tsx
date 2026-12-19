@@ -22,7 +22,7 @@ export function BudgetSplitBar({
     return (
       <View style={styles.emptyBox}>
         <Text style={styles.emptyText}>
-          Sem gastos neste mês para calcular a proporção entre fixos e variáveis.
+          Sem gastos neste período para calcular a proporção entre fixos e variáveis.
         </Text>
       </View>
     );

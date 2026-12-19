@@ -19,7 +19,7 @@ export function CategoryDonutChart({ items, total }: CategoryDonutChartProps) {
     return (
       <View style={styles.emptyBox}>
         <Text style={styles.emptyText}>
-          Nenhum gasto registrado neste mês para exibir a distribuição por categoria.
+          Nenhum gasto registrado neste período para exibir a distribuição por categoria.
         </Text>
       </View>
     );

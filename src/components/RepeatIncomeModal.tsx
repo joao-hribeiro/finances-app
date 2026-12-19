@@ -15,7 +15,7 @@ import { duplicateIncomesToMonth, fetchIncomesByMonth } from '@/services/finance
 import { colors, radii, tabularNumsStyle } from '@/theme/tokens';
 import type { Transaction } from '@/types/finance';
 import { formatBRL } from '@/utils/currency';
-import { formatMonthLabel, shiftMonthKey } from '@/utils/dates';
+import { formatMonthLabel, getMonthKeyFromIsoDate, shiftMonthKey } from '@/utils/dates';
 import { CategoryIcon } from './CategoryIcon';
 
 interface RepeatIncomeModalProps {
@@ -25,7 +25,7 @@ interface RepeatIncomeModalProps {
 }
 
 export function RepeatIncomeModal({ visible, onClose, onSuccess }: RepeatIncomeModalProps) {
-  const { selectedMonth, categoriesMap, monthTransactions, refreshAll } = useFinance();
+  const { selectedMonth, categoriesMap, transactions, refreshAll } = useFinance();
   const prevMonthKey = shiftMonthKey(selectedMonth, -1);
 
   const [loading, setLoading] = useState(false);
@@ -50,8 +50,10 @@ export function RepeatIncomeModal({ visible, onClose, onSuccess }: RepeatIncomeM
   }, [visible, prevMonthKey]);
 
   const existingIncomeTitles = new Set(
-    monthTransactions
-      .filter((t) => t.type === 'income')
+    transactions
+      .filter(
+        (t) => t.type === 'income' && getMonthKeyFromIsoDate(t.date) === selectedMonth
+      )
       .map((t) => t.title.trim().toLowerCase())
   );
 

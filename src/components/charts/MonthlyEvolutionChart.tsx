@@ -1,5 +1,12 @@
-import React, { useState } from 'react';
-import { type LayoutChangeEvent, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  type LayoutChangeEvent,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import Svg, { Line, Rect, Text as SvgText } from 'react-native-svg';
 import { colors, radii, tabularNumsStyle } from '@/theme/tokens';
 import type { MonthlyEvolutionPoint } from '@/types/finance';
@@ -16,6 +23,12 @@ export function MonthlyEvolutionChart({
 }: MonthlyEvolutionChartProps) {
   const [containerWidth, setContainerWidth] = useState<number>(320);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (focusedKey && !points.some((p) => p.monthKey === focusedKey)) {
+      setFocusedKey(null);
+    }
+  }, [points, focusedKey]);
 
   const handleLayout = (event: LayoutChangeEvent) => {
     const nextW = Math.floor(event.nativeEvent.layout.width);
@@ -39,8 +52,9 @@ export function MonthlyEvolutionChart({
   const plotHeight = chartHeight - padTop - padBottom;
 
   const groupWidth = plotWidth / Math.max(1, points.length);
-  const barWidth = Math.max(8, Math.min(18, (groupWidth - 14) / 2));
-  const barGap = 4;
+  const barGap = points.length > 8 ? 2 : 4;
+  const barWidth = Math.max(4, Math.min(18, (groupWidth - (points.length > 8 ? 6 : 14)) / 2));
+  const thinLabels = points.length > 8 && containerWidth < 400;
 
   const gridTicks = [0, 0.5, 1];
   const activePoint =
@@ -65,7 +79,7 @@ export function MonthlyEvolutionChart({
       {!hasAnyData ? (
         <View style={styles.emptyBox}>
           <Text style={styles.emptyText}>
-            Adicione receitas, gastos ou fixos para acompanhar a evolução dos últimos 6 meses.
+            Adicione receitas, gastos ou fixos para acompanhar a evolução mensal.
           </Text>
         </View>
       ) : (
@@ -138,38 +152,71 @@ export function MonthlyEvolutionChart({
                     rx={3}
                     fill={isSelected ? '#111827' : '#475569'}
                   />
-                  <SvgText
-                    x={groupCenter}
-                    y={chartHeight - 8}
-                    fontSize={11}
-                    fontWeight={isSelected ? '700' : '400'}
-                    fill={isSelected ? colors.textPrimary : colors.textSecondary}
-                    textAnchor="middle"
-                  >
-                    {point.shortLabel}
-                  </SvgText>
+                  {(!thinLabels || idx % 2 === 0 || idx === points.length - 1 || isSelected) && (
+                    <SvgText
+                      x={groupCenter}
+                      y={chartHeight - 8}
+                      fontSize={thinLabels ? 9 : 11}
+                      fontWeight={isSelected ? '700' : '400'}
+                      fill={isSelected ? colors.textPrimary : colors.textSecondary}
+                      textAnchor="middle"
+                    >
+                      {point.shortLabel}
+                    </SvgText>
+                  )}
                 </React.Fragment>
               );
             })}
           </Svg>
 
           {/* Seletor discreto clicável para ver os números exatos */}
-          <View style={styles.monthButtons}>
-            {points.map((point) => {
-              const active = point.monthKey === activePoint?.monthKey;
-              return (
-                <Pressable
-                  key={point.monthKey}
-                  onPress={() => setFocusedKey(point.monthKey)}
-                  style={[styles.monthChip, active && styles.monthChipActive]}
-                >
-                  <Text style={[styles.monthChipText, active && styles.monthChipTextActive]}>
-                    {point.shortLabel}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          {points.length > 6 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.monthButtonsScroll}
+            >
+              {points.map((point) => {
+                const active = point.monthKey === activePoint?.monthKey;
+                return (
+                  <Pressable
+                    key={point.monthKey}
+                    onPress={() => setFocusedKey(point.monthKey)}
+                    style={[
+                      styles.monthChip,
+                      styles.monthChipScroll,
+                      active && styles.monthChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[styles.monthChipText, active && styles.monthChipTextActive]}
+                    >
+                      {point.shortLabel}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : (
+            <View style={styles.monthButtons}>
+              {points.map((point) => {
+                const active = point.monthKey === activePoint?.monthKey;
+                return (
+                  <Pressable
+                    key={point.monthKey}
+                    onPress={() => setFocusedKey(point.monthKey)}
+                    style={[styles.monthChip, active && styles.monthChipActive]}
+                  >
+                    <Text
+                      style={[styles.monthChipText, active && styles.monthChipTextActive]}
+                    >
+                      {point.shortLabel}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
 
           {activePoint && (
             <View style={styles.detailStrip}>
@@ -232,6 +279,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 4,
   },
+  monthButtonsScroll: {
+    flexDirection: 'row',
+    gap: 4,
+    paddingRight: 4,
+  },
   monthChip: {
     flex: 1,
     height: 26,
@@ -240,6 +292,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: 'transparent',
+  },
+  monthChipScroll: {
+    flex: 0,
+    minWidth: 48,
+    paddingHorizontal: 8,
   },
   monthChipActive: {
     backgroundColor: colors.surfaceMuted,

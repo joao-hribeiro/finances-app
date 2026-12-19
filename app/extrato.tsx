@@ -12,7 +12,7 @@ import {
 import { Copy, Pencil, Search, Trash2, X } from 'lucide-react-native';
 import { CategoryIcon } from '@/components/CategoryIcon';
 import { ConfirmModal, type ConfirmAction } from '@/components/ConfirmModal';
-import { MonthSelector } from '@/components/MonthSelector';
+import { PeriodFilter } from '@/components/PeriodFilter';
 import { RepeatIncomeModal } from '@/components/RepeatIncomeModal';
 import { useFinance } from '@/hooks/useFinance';
 import { useResponsive } from '@/hooks/useResponsive';
@@ -31,11 +31,12 @@ type TypeFilter = 'all' | 'eventual' | 'installment' | 'income';
 export default function ExtratoScreen() {
   const { isMobile, isDesktop } = useResponsive();
   const {
-    selectedMonth,
-    goToPrevMonth,
-    goToNextMonth,
-    goToCurrentMonth,
-    monthTransactions,
+    dateRange,
+    selectPreset,
+    setCustomDateRange,
+    shiftPeriod,
+    resetToCurrentMonth,
+    periodTransactions,
     categories,
     categoriesMap,
     loading,
@@ -54,13 +55,13 @@ export default function ExtratoScreen() {
   const [actionError, setActionError] = useState<string | null>(null);
 
   const filterCategories = useMemo(() => {
-    const usedIds = new Set(monthTransactions.map((tx) => tx.category_id));
+    const usedIds = new Set(periodTransactions.map((tx) => tx.category_id));
     return categories.filter((cat) => usedIds.has(cat.id) || !cat.is_archived);
-  }, [categories, monthTransactions]);
+  }, [categories, periodTransactions]);
 
   const filteredTransactions = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return monthTransactions.filter((tx) => {
+    return periodTransactions.filter((tx) => {
       if (typeFilter === 'eventual' && (tx.type !== 'expense' || tx.is_installment)) {
         return false;
       }
@@ -87,7 +88,7 @@ export default function ExtratoScreen() {
       }
       return true;
     });
-  }, [monthTransactions, typeFilter, categoryFilter, search, categoriesMap]);
+  }, [periodTransactions, typeFilter, categoryFilter, search, categoriesMap]);
 
   const groupedByDate = useMemo(() => {
     const groups = new Map<string, Transaction[]>();
@@ -192,11 +193,12 @@ export default function ExtratoScreen() {
       <View style={[styles.header, isMobile && styles.headerMobile]}>
         <View style={styles.headerLeft}>
           <Text style={styles.pageTitle}>Extrato</Text>
-          <MonthSelector
-            monthKey={selectedMonth}
-            onPrev={goToPrevMonth}
-            onNext={goToNextMonth}
-            onResetToday={goToCurrentMonth}
+          <PeriodFilter
+            dateRange={dateRange}
+            onShift={shiftPeriod}
+            onSelectPreset={selectPreset}
+            onSelectCustomRange={setCustomDateRange}
+            onResetCurrentMonth={resetToCurrentMonth}
             compact={isMobile}
           />
         </View>
@@ -346,7 +348,7 @@ export default function ExtratoScreen() {
           <Text style={styles.emptyText}>
             {hasActiveFilters
               ? 'Tente ajustar a busca ou limpar os filtros ativos.'
-              : 'Use o botão + para registrar seu primeiro gasto ou receita neste mês.'}
+              : 'Use o botão + para registrar seu primeiro gasto ou receita neste período.'}
           </Text>
         </View>
       ) : (

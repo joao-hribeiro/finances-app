@@ -19,7 +19,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { CategoryIcon } from '@/components/CategoryIcon';
-import { MonthSelector } from '@/components/MonthSelector';
+import { PeriodFilter } from '@/components/PeriodFilter';
 import { RepeatIncomeModal } from '@/components/RepeatIncomeModal';
 import { BudgetSplitBar } from '@/components/charts/BudgetSplitBar';
 import { CategoryDonutChart } from '@/components/charts/CategoryDonutChart';
@@ -28,21 +28,24 @@ import { useFinance } from '@/hooks/useFinance';
 import { useResponsive } from '@/hooks/useResponsive';
 import { colors, radii, tabularNumsStyle } from '@/theme/tokens';
 import { formatBRL } from '@/utils/currency';
-import { isoToBrDate } from '@/utils/dates';
+import { getMonthKeysBetween, isoToBrDate } from '@/utils/dates';
 import { formatTransactionDisplayTitle } from '@/utils/installments';
 
 export default function DashboardScreen() {
   const router = useRouter();
   const { isMobile, isDesktop } = useResponsive();
   const {
+    dateRange,
+    selectPreset,
+    setCustomDateRange,
+    shiftPeriod,
+    resetToCurrentMonth,
     selectedMonth,
-    goToPrevMonth,
-    goToNextMonth,
-    goToCurrentMonth,
-    monthlySummary,
+    isSingleMonth,
+    periodSummary,
     categoryBreakdown,
     evolutionSeries,
-    monthTransactions,
+    periodTransactions,
     transactions,
     fixedExpenses,
     categoriesMap,
@@ -77,14 +80,29 @@ export default function DashboardScreen() {
   };
 
   const recentTransactions = useMemo(
-    () => monthTransactions.slice(0, 5),
-    [monthTransactions]
+    () => periodTransactions.slice(0, 5),
+    [periodTransactions]
   );
 
+  const periodMonthCount = useMemo(
+    () => getMonthKeysBetween(dateRange.startDate, dateRange.endDate).length,
+    [dateRange.startDate, dateRange.endDate]
+  );
+
+  const spansMultipleYears =
+    dateRange.startDate.slice(0, 4) !== dateRange.endDate.slice(0, 4);
+
+  const evolutionTitle =
+    periodMonthCount <= 1
+      ? 'Evolução mensal (6 meses)'
+      : periodMonthCount > 12
+        ? 'Evolução mensal (últimos 12 meses)'
+        : `Evolução mensal (${evolutionSeries.length} meses)`;
+
   const balanceColor =
-    monthlySummary.balance > 0
+    periodSummary.balance > 0
       ? colors.positive
-      : monthlySummary.balance < 0
+      : periodSummary.balance < 0
         ? colors.negative
         : colors.textPrimary;
 
@@ -108,11 +126,12 @@ export default function DashboardScreen() {
       <View style={[styles.header, isMobile && styles.headerMobile]}>
         <View style={styles.headerTitleBlock}>
           <Text style={styles.pageTitle}>Resumo</Text>
-          <MonthSelector
-            monthKey={selectedMonth}
-            onPrev={goToPrevMonth}
-            onNext={goToNextMonth}
-            onResetToday={goToCurrentMonth}
+          <PeriodFilter
+            dateRange={dateRange}
+            onShift={shiftPeriod}
+            onSelectPreset={selectPreset}
+            onSelectCustomRange={setCustomDateRange}
+            onResetCurrentMonth={resetToCurrentMonth}
             compact={isMobile}
           />
         </View>
@@ -199,7 +218,7 @@ export default function DashboardScreen() {
       {loading ? (
         <View style={styles.loadingBox}>
           <ActivityIndicator size="small" color={colors.textPrimary} />
-          <Text style={styles.loadingText}>Carregando resumo do mês...</Text>
+          <Text style={styles.loadingText}>Carregando resumo do período...</Text>
         </View>
       ) : (
         <>
@@ -219,12 +238,12 @@ export default function DashboardScreen() {
                   styles.kpiValue,
                   isMobile && styles.kpiValueMobile,
                   tabularNumsStyle,
-                  monthlySummary.totalIncome > 0 && { color: colors.positive },
+                  periodSummary.totalIncome > 0 && { color: colors.positive },
                 ]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
-                {formatBRL(monthlySummary.totalIncome)}
+                {formatBRL(periodSummary.totalIncome)}
               </Text>
             </View>
 
@@ -246,18 +265,18 @@ export default function DashboardScreen() {
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
-                {formatBRL(monthlySummary.totalExpenses)}
+                {formatBRL(periodSummary.totalExpenses)}
               </Text>
             </View>
 
-            {/* Saldo Mensal */}
+            {/* Saldo */}
             <View style={[styles.kpiCard, isMobile && styles.kpiCardMobile]}>
               <Text
                 style={[styles.kpiLabel, isMobile && styles.kpiLabelMobile]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
-                Saldo Mensal
+                {isSingleMonth ? 'Saldo Mensal' : 'Saldo do Período'}
               </Text>
               <Text
                 style={[
@@ -269,12 +288,12 @@ export default function DashboardScreen() {
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
-                {formatBRL(monthlySummary.balance)}
+                {formatBRL(periodSummary.balance)}
               </Text>
             </View>
           </View>
 
-          {/* Grid 2 colunas: Fixos vs Variáveis + Evolução 6 meses */}
+          {/* Grid 2 colunas: Fixos vs Variáveis + Evolução mensal */}
           <View style={[styles.twoColGrid, isMobile && styles.columnStack]}>
             <View style={[styles.card, !isMobile && styles.cardHalf]}>
               <View style={styles.cardHeader}>
@@ -289,21 +308,21 @@ export default function DashboardScreen() {
               </View>
 
               <BudgetSplitBar
-                fixedTotal={monthlySummary.fixedExpensesTotal}
-                installmentTotal={monthlySummary.installmentExpenses}
-                eventualTotal={monthlySummary.eventualExpenses}
-                incomeTotal={monthlySummary.totalIncome}
+                fixedTotal={periodSummary.fixedExpensesTotal}
+                installmentTotal={periodSummary.installmentExpenses}
+                eventualTotal={periodSummary.eventualExpenses}
+                incomeTotal={periodSummary.totalIncome}
               />
 
-              {monthlySummary.fixedTotalCount > 0 && (
+              {periodSummary.fixedTotalCount > 0 && (
                 <View style={styles.fixedQuickStatus}>
                   <Text style={[styles.fixedQuickText, tabularNumsStyle]}>
-                    {monthlySummary.fixedPaidCount} de {monthlySummary.fixedTotalCount} fixos
+                    {periodSummary.fixedPaidCount} de {periodSummary.fixedTotalCount} fixos
                     pagos
                   </Text>
                   <Text style={[styles.fixedQuickPending, tabularNumsStyle]}>
-                    {monthlySummary.fixedPendingTotal > 0
-                      ? `Pendente ${formatBRL(monthlySummary.fixedPendingTotal)}`
+                    {periodSummary.fixedPendingTotal > 0
+                      ? `Pendente ${formatBRL(periodSummary.fixedPendingTotal)}`
                       : 'Tudo pago'}
                   </Text>
                 </View>
@@ -312,7 +331,7 @@ export default function DashboardScreen() {
 
             <View style={[styles.card, !isMobile && styles.cardHalf]}>
               <View style={styles.cardHeader}>
-                <Text style={styles.cardTitle}>Evolução mensal (6 meses)</Text>
+                <Text style={styles.cardTitle}>{evolutionTitle}</Text>
               </View>
               <MonthlyEvolutionChart
                 points={evolutionSeries}
@@ -329,7 +348,7 @@ export default function DashboardScreen() {
             </View>
             <CategoryDonutChart
               items={categoryBreakdown}
-              total={monthlySummary.totalExpenses}
+              total={periodSummary.totalExpenses}
             />
           </View>
 
@@ -349,7 +368,7 @@ export default function DashboardScreen() {
             {recentTransactions.length === 0 ? (
               <View style={styles.emptyRecent}>
                 <Text style={styles.emptyRecentText}>
-                  Nenhum lançamento eventual, parcelado ou receita neste mês.
+                  Nenhum lançamento eventual, parcelado ou receita neste período.
                 </Text>
                 <Pressable
                   onPress={() => openQuickEntry({ initialMode: 'eventual' })}
@@ -386,7 +405,10 @@ export default function DashboardScreen() {
                           {formatTransactionDisplayTitle(tx)}
                         </Text>
                         <Text style={styles.recentMeta} numberOfLines={1}>
-                          {cat?.name ?? 'Sem categoria'} · {isoToBrDate(tx.date).slice(0, 5)}
+                          {cat?.name ?? 'Sem categoria'} ·{' '}
+                          {spansMultipleYears
+                            ? isoToBrDate(tx.date)
+                            : isoToBrDate(tx.date).slice(0, 5)}
                         </Text>
                       </View>
                       <Text

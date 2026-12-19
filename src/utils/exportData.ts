@@ -60,7 +60,9 @@ export function buildCsvContent(
 
 export interface JsonExportPayload {
   scope: ExportScope;
-  monthKey: string;
+  monthKey: string | null;
+  startDate?: string;
+  endDate?: string;
   categories: Category[];
   transactions: Transaction[];
   fixedExpenses: FixedExpense[];
@@ -71,7 +73,11 @@ export function buildJsonContent(payload: JsonExportPayload): string {
   const data = {
     exported_at: new Date().toISOString(),
     scope: payload.scope,
-    month_key: payload.scope === 'month' ? payload.monthKey : null,
+    month_key: payload.scope === 'period' ? payload.monthKey : null,
+    period:
+      payload.scope === 'period' && payload.startDate && payload.endDate
+        ? { start_date: payload.startDate, end_date: payload.endDate }
+        : null,
     summary: {
       categories_count: payload.categories.length,
       transactions_count: payload.transactions.length,

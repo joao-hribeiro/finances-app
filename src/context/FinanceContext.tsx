@@ -24,28 +24,35 @@ import {
 import type {
   Category,
   CategoryBreakdownItem,
+  DateRange,
   EntryMode,
   FixedExpense,
   FixedExpenseMonthItem,
   FixedExpensePayment,
   MonthlyEvolutionPoint,
-  MonthlySummary,
+  PeriodPreset,
+  PeriodSummary,
   RealtimeStatus,
   StorageBackendType,
   Transaction,
 } from '@/types/finance';
 import {
   buildCategoriesMap,
-  computeCategoryBreakdown,
-  computeMonthlySummary,
-  computeSixMonthEvolution,
-  getFixedExpensesForMonth,
+  computeCategoryBreakdownForPeriod,
+  computePeriodEvolution,
+  computePeriodSummary,
+  getFixedExpensesForPeriod,
 } from '@/utils/calculations';
 import {
-  getCurrentMonthKey,
+  buildDateRangeForPreset,
+  detectPresetForRange,
+  formatDateRangeLabel,
   getLastNMonthKeys,
   getMonthKeyFromIsoDate,
-  shiftMonthKey,
+  getMonthKeysBetween,
+  getMonthKeysBetweenMonths,
+  isSingleFullMonth,
+  shiftDateRange,
 } from '@/utils/dates';
 
 export interface QuickEntryOptions {
@@ -59,12 +66,16 @@ interface FinanceContextValue {
   localApiUrl: string | null;
   storageReady: boolean;
 
-  // Competência
-  selectedMonth: string;
-  setSelectedMonth: (monthKey: string) => void;
-  goToPrevMonth: () => void;
-  goToNextMonth: () => void;
-  goToCurrentMonth: () => void;
+  // Período selecionado
+  dateRange: DateRange;
+  setDateRange: (range: DateRange) => void;
+  selectPreset: (preset: Exclude<PeriodPreset, 'custom'>) => void;
+  setCustomDateRange: (startDate: string, endDate: string) => void;
+  shiftPeriod: (direction: -1 | 1) => void;
+  resetToCurrentMonth: () => void;
+  selectedMonth: string; // mês âncora (mês de endDate) para criação rápida, demo e destaque
+  isSingleMonth: boolean;
+  periodLabel: string;
 
   // Dados brutos
   categories: Category[];
@@ -73,10 +84,10 @@ interface FinanceContextValue {
   transactions: Transaction[];
   fixedPayments: FixedExpensePayment[];
 
-  // Derivados do mês selecionado
-  monthTransactions: Transaction[];
-  fixedMonthItems: FixedExpenseMonthItem[];
-  monthlySummary: MonthlySummary;
+  // Derivados do período selecionado
+  periodTransactions: Transaction[];
+  fixedPeriodItems: FixedExpenseMonthItem[];
+  periodSummary: PeriodSummary;
   categoryBreakdown: CategoryBreakdownItem[];
   evolutionSeries: MonthlyEvolutionPoint[];
 
@@ -121,7 +132,9 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [localApiUrl, setLocalApiUrl] = useState<string | null>(null);
   const [storageReady, setStorageReady] = useState<boolean>(false);
 
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey());
+  const [dateRange, setDateRange] = useState<DateRange>(() =>
+    buildDateRangeForPreset('this_month')
+  );
   const [categories, setCategories] = useState<Category[]>([]);
   const [fixedExpenses, setFixedExpenses] = useState<FixedExpense[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -145,9 +158,18 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [quickEntryInitialMode, setQuickEntryInitialMode] = useState<EntryMode>('eventual');
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
 
+  const dateRangeRef = useRef(dateRange);
+  dateRangeRef.current = dateRange;
+
+  const selectedMonth = useMemo(
+    () => getMonthKeyFromIsoDate(dateRange.endDate),
+    [dateRange.endDate]
+  );
+
   const selectedMonthRef = useRef(selectedMonth);
   selectedMonthRef.current = selectedMonth;
 
+  const requestSeqRef = useRef(0);
   const hasLoadedOnceRef = useRef(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -178,13 +200,30 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      const requestId = ++requestSeqRef.current;
+
       try {
-        const monthKeys = getLastNMonthKeys(selectedMonthRef.current, 6);
+        const currentRange = dateRangeRef.current;
+        const periodMonths = getMonthKeysBetween(currentRange.startDate, currentRange.endDate);
+        const evolutionMonths =
+          periodMonths.length <= 1
+            ? getLastNMonthKeys(getMonthKeyFromIsoDate(currentRange.endDate), 6)
+            : periodMonths;
+
+        const allCandidateMonths = [...periodMonths, ...evolutionMonths].sort();
+        const minMonth = allCandidateMonths[0] ?? getMonthKeyFromIsoDate(currentRange.startDate);
+        const maxMonth =
+          allCandidateMonths[allCandidateMonths.length - 1] ??
+          getMonthKeyFromIsoDate(currentRange.endDate);
+        const monthKeys = getMonthKeysBetweenMonths(minMonth, maxMonth);
+
         const [cats, fixed, windowData] = await Promise.all([
           fetchCategories(),
           fetchFixedExpenses(),
           fetchWindowData(monthKeys),
         ]);
+
+        if (requestId !== requestSeqRef.current) return;
 
         setCategories(cats);
         setFixedExpenses(fixed);
@@ -195,6 +234,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         setLastSyncedAt(new Date());
         hasLoadedOnceRef.current = true;
       } catch (err) {
+        if (requestId !== requestSeqRef.current) return;
         if (storageBackend === 'supabase' && isSchemaMissingError(err)) {
           setSchemaMissing(true);
           setError(null);
@@ -206,18 +246,20 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           setError(message);
         }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (requestId === requestSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [storageReady, storageBackend]
   );
 
-  // Carrega dados quando o backend fica pronto ou o mês selecionado muda
+  // Carrega dados quando o backend fica pronto ou o período selecionado muda
   useEffect(() => {
     if (!storageReady) return;
     void refreshAll({ silent: hasLoadedOnceRef.current });
-  }, [storageReady, selectedMonth, refreshAll]);
+  }, [storageReady, dateRange.startDate, dateRange.endDate, refreshAll]);
 
   // Sincronização em tempo real conforme o backend ativo
   useEffect(() => {
@@ -324,63 +366,106 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     };
   }, [storageReady, storageBackend, localApiUrl, refreshAll]);
 
-  const goToPrevMonth = useCallback(() => {
-    setSelectedMonth((prev) => shiftMonthKey(prev, -1));
+  const selectPreset = useCallback((preset: Exclude<PeriodPreset, 'custom'>) => {
+    setDateRange(buildDateRangeForPreset(preset));
   }, []);
 
-  const goToNextMonth = useCallback(() => {
-    setSelectedMonth((prev) => shiftMonthKey(prev, 1));
+  const setCustomDateRange = useCallback((startDate: string, endDate: string) => {
+    const start = startDate <= endDate ? startDate : endDate;
+    const end = startDate <= endDate ? endDate : startDate;
+    setDateRange({
+      startDate: start,
+      endDate: end,
+      preset: detectPresetForRange(start, end),
+    });
   }, []);
 
-  const goToCurrentMonth = useCallback(() => {
-    setSelectedMonth(getCurrentMonthKey());
+  const shiftPeriod = useCallback((direction: -1 | 1) => {
+    setDateRange((prev) => shiftDateRange(prev, direction));
   }, []);
+
+  const resetToCurrentMonth = useCallback(() => {
+    setDateRange(buildDateRangeForPreset('this_month'));
+  }, []);
+
+  const isSingleMonth = useMemo(
+    () => Boolean(isSingleFullMonth(dateRange.startDate, dateRange.endDate)),
+    [dateRange.startDate, dateRange.endDate]
+  );
+
+  const periodLabel = useMemo(() => formatDateRangeLabel(dateRange), [dateRange]);
 
   const categoriesMap = useMemo(() => buildCategoriesMap(categories), [categories]);
 
-  const monthTransactions = useMemo(
-    () => transactions.filter((tx) => getMonthKeyFromIsoDate(tx.date) === selectedMonth),
-    [transactions, selectedMonth]
+  const periodTransactions = useMemo(
+    () =>
+      transactions.filter((tx) => {
+        const txDate = tx.date.slice(0, 10);
+        return txDate >= dateRange.startDate && txDate <= dateRange.endDate;
+      }),
+    [transactions, dateRange.startDate, dateRange.endDate]
   );
 
-  const fixedMonthItems = useMemo(
-    () => getFixedExpensesForMonth(fixedExpenses, fixedPayments, categoriesMap, selectedMonth),
-    [fixedExpenses, fixedPayments, categoriesMap, selectedMonth]
+  const fixedPeriodItems = useMemo(
+    () =>
+      getFixedExpensesForPeriod(
+        fixedExpenses,
+        fixedPayments,
+        categoriesMap,
+        dateRange.startDate,
+        dateRange.endDate
+      ),
+    [fixedExpenses, fixedPayments, categoriesMap, dateRange.startDate, dateRange.endDate]
   );
 
-  const monthlySummary = useMemo(
-    () => computeMonthlySummary(transactions, fixedMonthItems, selectedMonth),
-    [transactions, fixedMonthItems, selectedMonth]
+  const periodSummary = useMemo(
+    () =>
+      computePeriodSummary(
+        transactions,
+        fixedPeriodItems,
+        dateRange.startDate,
+        dateRange.endDate
+      ),
+    [transactions, fixedPeriodItems, dateRange.startDate, dateRange.endDate]
   );
 
   const categoryBreakdown = useMemo(
-    () => computeCategoryBreakdown(transactions, fixedMonthItems, categoriesMap, selectedMonth),
-    [transactions, fixedMonthItems, categoriesMap, selectedMonth]
+    () =>
+      computeCategoryBreakdownForPeriod(
+        transactions,
+        fixedPeriodItems,
+        categoriesMap,
+        dateRange.startDate,
+        dateRange.endDate
+      ),
+    [transactions, fixedPeriodItems, categoriesMap, dateRange.startDate, dateRange.endDate]
   );
 
   const evolutionSeries = useMemo(
     () =>
-      computeSixMonthEvolution(
+      computePeriodEvolution(
         transactions,
         fixedExpenses,
         fixedPayments,
         categoriesMap,
-        selectedMonth
+        dateRange.startDate,
+        dateRange.endDate
       ),
-    [transactions, fixedExpenses, fixedPayments, categoriesMap, selectedMonth]
+    [transactions, fixedExpenses, fixedPayments, categoriesMap, dateRange.startDate, dateRange.endDate]
   );
 
   const toggleFixedPayment = useCallback(
     async (item: FixedExpenseMonthItem) => {
+      const targetMonthKey = item.monthKey;
       const nextIsPaid = !item.isPaid;
       const nextPaidAt = nextIsPaid ? new Date().toISOString() : null;
       const amount = item.effectiveAmount;
       const previousPayments = fixedPayments;
 
       const optimisticPayment: FixedExpensePayment = {
-        id: item.payment?.id ?? `temp-${item.fixedExpense.id}-${selectedMonth}`,
+        id: item.payment?.id ?? `temp-${item.fixedExpense.id}-${targetMonthKey}`,
         fixed_expense_id: item.fixedExpense.id,
-        month_key: selectedMonth,
+        month_key: targetMonthKey,
         amount,
         is_paid: nextIsPaid,
         paid_at: nextPaidAt,
@@ -389,7 +474,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       setFixedPayments((prev) => {
         const idx = prev.findIndex(
           (p) =>
-            p.fixed_expense_id === item.fixedExpense.id && p.month_key === selectedMonth
+            p.fixed_expense_id === item.fixedExpense.id && p.month_key === targetMonthKey
         );
         if (idx >= 0) {
           const clone = [...prev];
@@ -402,7 +487,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       try {
         const saved = await upsertFixedExpensePayment({
           fixedExpenseId: item.fixedExpense.id,
-          monthKey: selectedMonth,
+          monthKey: targetMonthKey,
           amount,
           isPaid: nextIsPaid,
           paidAt: nextPaidAt,
@@ -411,7 +496,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         setFixedPayments((prev) => {
           const idx = prev.findIndex(
             (p) =>
-              p.fixed_expense_id === item.fixedExpense.id && p.month_key === selectedMonth
+              p.fixed_expense_id === item.fixedExpense.id && p.month_key === targetMonthKey
           );
           if (idx >= 0) {
             const clone = [...prev];
@@ -426,16 +511,17 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         throw err;
       }
     },
-    [fixedPayments, selectedMonth]
+    [fixedPayments]
   );
 
   const updateFixedMonthAmount = useCallback(
     async (item: FixedExpenseMonthItem, newAmount: number) => {
+      const targetMonthKey = item.monthKey;
       const previousPayments = fixedPayments;
       const optimisticPayment: FixedExpensePayment = {
-        id: item.payment?.id ?? `temp-${item.fixedExpense.id}-${selectedMonth}`,
+        id: item.payment?.id ?? `temp-${item.fixedExpense.id}-${targetMonthKey}`,
         fixed_expense_id: item.fixedExpense.id,
-        month_key: selectedMonth,
+        month_key: targetMonthKey,
         amount: newAmount,
         is_paid: item.isPaid,
         paid_at: item.paidAt,
@@ -444,7 +530,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       setFixedPayments((prev) => {
         const idx = prev.findIndex(
           (p) =>
-            p.fixed_expense_id === item.fixedExpense.id && p.month_key === selectedMonth
+            p.fixed_expense_id === item.fixedExpense.id && p.month_key === targetMonthKey
         );
         if (idx >= 0) {
           const clone = [...prev];
@@ -457,7 +543,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       try {
         const saved = await upsertFixedExpensePayment({
           fixedExpenseId: item.fixedExpense.id,
-          monthKey: selectedMonth,
+          monthKey: targetMonthKey,
           amount: newAmount,
           isPaid: item.isPaid,
           paidAt: item.paidAt,
@@ -466,7 +552,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         setFixedPayments((prev) => {
           const idx = prev.findIndex(
             (p) =>
-              p.fixed_expense_id === item.fixedExpense.id && p.month_key === selectedMonth
+              p.fixed_expense_id === item.fixedExpense.id && p.month_key === targetMonthKey
           );
           if (idx >= 0) {
             const clone = [...prev];
@@ -481,7 +567,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         throw err;
       }
     },
-    [fixedPayments, selectedMonth]
+    [fixedPayments]
   );
 
   const loadDemoDataAction = useCallback(async () => {
@@ -525,19 +611,23 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       storageBackend,
       localApiUrl,
       storageReady,
+      dateRange,
+      setDateRange,
+      selectPreset,
+      setCustomDateRange,
+      shiftPeriod,
+      resetToCurrentMonth,
       selectedMonth,
-      setSelectedMonth,
-      goToPrevMonth,
-      goToNextMonth,
-      goToCurrentMonth,
+      isSingleMonth,
+      periodLabel,
       categories,
       categoriesMap,
       fixedExpenses,
       transactions,
       fixedPayments,
-      monthTransactions,
-      fixedMonthItems,
-      monthlySummary,
+      periodTransactions,
+      fixedPeriodItems,
+      periodSummary,
       categoryBreakdown,
       evolutionSeries,
       loading,
@@ -566,18 +656,22 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       storageBackend,
       localApiUrl,
       storageReady,
+      dateRange,
+      selectPreset,
+      setCustomDateRange,
+      shiftPeriod,
+      resetToCurrentMonth,
       selectedMonth,
-      goToPrevMonth,
-      goToNextMonth,
-      goToCurrentMonth,
+      isSingleMonth,
+      periodLabel,
       categories,
       categoriesMap,
       fixedExpenses,
       transactions,
       fixedPayments,
-      monthTransactions,
-      fixedMonthItems,
-      monthlySummary,
+      periodTransactions,
+      fixedPeriodItems,
+      periodSummary,
       categoryBreakdown,
       evolutionSeries,
       loading,

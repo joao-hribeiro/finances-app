@@ -224,7 +224,11 @@ export async function fetchWindowData(monthKeys: string[]): Promise<{
       .lte('date', endDate)
       .order('date', { ascending: false })
       .order('created_at', { ascending: false }),
-    client.from('fixed_expense_payments').select('*').in('month_key', monthKeys),
+    client
+      .from('fixed_expense_payments')
+      .select('*')
+      .gte('month_key', monthKeys[0])
+      .lte('month_key', monthKeys[monthKeys.length - 1]),
   ]);
 
   if (txRes.error) throw txRes.error;

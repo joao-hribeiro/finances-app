@@ -20,7 +20,7 @@ import {
 import { CategoryIcon } from '@/components/CategoryIcon';
 import { FixedExpenseModal } from '@/components/FixedExpenseModal';
 import { FixedPaymentAmountModal } from '@/components/FixedPaymentAmountModal';
-import { MonthSelector } from '@/components/MonthSelector';
+import { PeriodFilter } from '@/components/PeriodFilter';
 import { useFinance } from '@/hooks/useFinance';
 import { useResponsive } from '@/hooks/useResponsive';
 import { setFixedExpenseActive } from '@/services/financeService';
@@ -32,14 +32,18 @@ import { formatMonthLabel } from '@/utils/dates';
 export default function FixosScreen() {
   const { isMobile, isDesktop } = useResponsive();
   const {
+    dateRange,
+    selectPreset,
+    setCustomDateRange,
+    shiftPeriod,
+    resetToCurrentMonth,
     selectedMonth,
-    goToPrevMonth,
-    goToNextMonth,
-    goToCurrentMonth,
+    isSingleMonth,
+    periodLabel,
     fixedExpenses,
-    fixedMonthItems,
+    fixedPeriodItems,
     categoriesMap,
-    monthlySummary,
+    periodSummary,
     loading,
     refreshing,
     refreshAll,
@@ -60,9 +64,19 @@ export default function FixosScreen() {
     [fixedExpenses]
   );
 
+  const groupedByMonth = useMemo(() => {
+    const groups = new Map<string, FixedExpenseMonthItem[]>();
+    for (const item of fixedPeriodItems) {
+      const list = groups.get(item.monthKey);
+      if (list) list.push(item);
+      else groups.set(item.monthKey, [item]);
+    }
+    return Array.from(groups.entries()).sort(([a], [b]) => b.localeCompare(a));
+  }, [fixedPeriodItems]);
+
   const progressPct =
-    monthlySummary.fixedTotalCount > 0
-      ? (monthlySummary.fixedPaidCount / monthlySummary.fixedTotalCount) * 100
+    periodSummary.fixedTotalCount > 0
+      ? (periodSummary.fixedPaidCount / periodSummary.fixedTotalCount) * 100
       : 0;
 
   const handleTogglePaid = async (item: FixedExpenseMonthItem) => {
@@ -106,11 +120,12 @@ export default function FixosScreen() {
       <View style={[styles.header, isMobile && styles.headerMobile]}>
         <View style={styles.headerLeft}>
           <Text style={styles.pageTitle}>Gastos fixos</Text>
-          <MonthSelector
-            monthKey={selectedMonth}
-            onPrev={goToPrevMonth}
-            onNext={goToNextMonth}
-            onResetToday={goToCurrentMonth}
+          <PeriodFilter
+            dateRange={dateRange}
+            onShift={shiftPeriod}
+            onSelectPreset={selectPreset}
+            onSelectCustomRange={setCustomDateRange}
+            onResetCurrentMonth={resetToCurrentMonth}
             compact={isMobile}
           />
         </View>
@@ -131,9 +146,11 @@ export default function FixosScreen() {
       <View style={styles.summaryCard}>
         <View style={styles.summaryGrid}>
           <View style={styles.summaryCol}>
-            <Text style={styles.summaryLabel}>Total fixo do mês</Text>
+            <Text style={styles.summaryLabel}>
+              {isSingleMonth ? 'Total fixo do mês' : 'Total fixo no período'}
+            </Text>
             <Text style={[styles.summaryValue, tabularNumsStyle]}>
-              {formatBRL(monthlySummary.fixedExpensesTotal)}
+              {formatBRL(periodSummary.fixedExpensesTotal)}
             </Text>
           </View>
           <View style={styles.summaryDivider} />
@@ -143,29 +160,29 @@ export default function FixosScreen() {
               style={[
                 styles.summaryValue,
                 tabularNumsStyle,
-                monthlySummary.fixedPaidTotal > 0 && { color: colors.positive },
+                periodSummary.fixedPaidTotal > 0 && { color: colors.positive },
               ]}
             >
-              {formatBRL(monthlySummary.fixedPaidTotal)}
+              {formatBRL(periodSummary.fixedPaidTotal)}
             </Text>
           </View>
           <View style={styles.summaryDivider} />
           <View style={styles.summaryCol}>
             <Text style={styles.summaryLabel}>Pendente</Text>
             <Text style={[styles.summaryValue, tabularNumsStyle]}>
-              {formatBRL(monthlySummary.fixedPendingTotal)}
+              {formatBRL(periodSummary.fixedPendingTotal)}
             </Text>
           </View>
         </View>
 
-        {monthlySummary.fixedTotalCount > 0 && (
+        {periodSummary.fixedTotalCount > 0 && (
           <View style={styles.progressSection}>
             <View style={styles.progressTrack}>
               <View style={[styles.progressFill, { width: `${progressPct}%` }]} />
             </View>
             <Text style={[styles.progressCaption, tabularNumsStyle]}>
-              {monthlySummary.fixedPaidCount} de {monthlySummary.fixedTotalCount} pagos em{' '}
-              {formatMonthLabel(selectedMonth)}
+              {periodSummary.fixedPaidCount} de {periodSummary.fixedTotalCount} pagos em{' '}
+              {periodLabel}
             </Text>
           </View>
         )}
@@ -183,12 +200,17 @@ export default function FixosScreen() {
           <ActivityIndicator size="small" color={colors.textPrimary} />
           <Text style={styles.emptyText}>Carregando gastos fixos...</Text>
         </View>
-      ) : fixedMonthItems.length === 0 ? (
+      ) : fixedPeriodItems.length === 0 ? (
         <View style={styles.emptyCard}>
-          <Text style={styles.emptyTitle}>Nenhum gasto fixo cadastrado</Text>
+          <Text style={styles.emptyTitle}>
+            {fixedExpenses.length === 0
+              ? 'Nenhum gasto fixo cadastrado'
+              : 'Nenhum gasto fixo neste período'}
+          </Text>
           <Text style={styles.emptyText}>
-            Cadastre despesas recorrentes como aluguel, internet, academia e assinaturas para
-            acompanhar o que já foi pago em cada mês.
+            {fixedExpenses.length === 0
+              ? 'Cadastre despesas recorrentes como aluguel, internet, academia e assinaturas para acompanhar o que já foi pago em cada mês.'
+              : 'Ajuste o período selecionado ou cadastre um novo gasto fixo.'}
           </Text>
           <Pressable
             onPress={() => {
@@ -202,103 +224,117 @@ export default function FixosScreen() {
           </Pressable>
         </View>
       ) : (
-        <View style={styles.listCard}>
-          {fixedMonthItems.map((item, idx) => {
-            const { fixedExpense, category, effectiveAmount, isPaid, isOverridden } = item;
+        <View style={styles.groupsList}>
+          {groupedByMonth.map(([monthKey, items]) => {
+            const groupPaidCount = items.filter((i) => i.isPaid).length;
             return (
-              <View
-                key={fixedExpense.id}
-                style={[styles.row, idx > 0 && styles.rowBorder]}
-              >
-                {/* Checkbox otimista */}
-                <Pressable
-                  accessibilityRole="checkbox"
-                  accessibilityLabel={`Marcar ${fixedExpense.title} como pago`}
-                  accessibilityState={{ checked: isPaid }}
-                  hitSlop={10}
-                  onPress={() => void handleTogglePaid(item)}
-                  style={({ pressed }) => [
-                    styles.checkbox,
-                    isPaid && styles.checkboxPaid,
-                    pressed && styles.checkboxPressed,
-                  ]}
-                >
-                  {isPaid && <Check size={14} color="#FFFFFF" strokeWidth={2.5} />}
-                </Pressable>
-
-                <View style={styles.iconCircle}>
-                  <CategoryIcon
-                    name={category?.icon}
-                    size={15}
-                    color={isPaid ? colors.positive : colors.textSecondary}
-                  />
-                </View>
-
-                <Pressable
-                  onPress={() => void handleTogglePaid(item)}
-                  style={styles.body}
-                >
-                  <Text
-                    style={[styles.itemTitle, isPaid && styles.itemTitlePaid]}
-                    numberOfLines={1}
-                  >
-                    {fixedExpense.title}
+              <View key={monthKey} style={styles.monthGroup}>
+                {groupedByMonth.length > 1 && (
+                  <Text style={[styles.monthGroupHeader, tabularNumsStyle]}>
+                    {formatMonthLabel(monthKey)} · {groupPaidCount}/{items.length} pagos
                   </Text>
-                  <View style={styles.metaRow}>
-                    <Text style={styles.metaText} numberOfLines={1}>
-                      {category?.name ?? 'Sem categoria'} · Dia{' '}
-                      {String(fixedExpense.due_day).padStart(2, '0')}
-                    </Text>
-                    {isOverridden && (
-                      <View style={styles.overrideBadge}>
-                        <Text style={styles.overrideBadgeText}>Ajustado no mês</Text>
-                      </View>
-                    )}
-                    {!fixedExpense.is_active && (
-                      <View style={styles.overrideBadge}>
-                        <Text style={styles.overrideBadgeText}>Inativo</Text>
-                      </View>
-                    )}
-                  </View>
-                </Pressable>
+                )}
+                <View style={styles.listCard}>
+                  {items.map((item, idx) => {
+                    const { fixedExpense, category, effectiveAmount, isPaid, isOverridden } = item;
+                    return (
+                      <View
+                        key={`${item.monthKey}-${fixedExpense.id}`}
+                        style={[styles.row, idx > 0 && styles.rowBorder]}
+                      >
+                        {/* Checkbox otimista */}
+                        <Pressable
+                          accessibilityRole="checkbox"
+                          accessibilityLabel={`Marcar ${fixedExpense.title} como pago`}
+                          accessibilityState={{ checked: isPaid }}
+                          hitSlop={10}
+                          onPress={() => void handleTogglePaid(item)}
+                          style={({ pressed }) => [
+                            styles.checkbox,
+                            isPaid && styles.checkboxPaid,
+                            pressed && styles.checkboxPressed,
+                          ]}
+                        >
+                          {isPaid && <Check size={14} color="#FFFFFF" strokeWidth={2.5} />}
+                        </Pressable>
 
-                <View style={styles.rightCol}>
-                  <Pressable
-                    onPress={() => setAmountModalItem(item)}
-                    style={({ pressed }) => [styles.amountBtn, pressed && styles.pressedMuted]}
-                  >
-                    <Text
-                      style={[
-                        styles.itemAmount,
-                        tabularNumsStyle,
-                        isPaid && { color: colors.positive },
-                      ]}
-                    >
-                      {formatBRL(effectiveAmount)}
-                    </Text>
-                    <SlidersHorizontal
-                      size={12}
-                      color={colors.textMuted}
-                      strokeWidth={1.75}
-                    />
-                  </Pressable>
+                        <View style={styles.iconCircle}>
+                          <CategoryIcon
+                            name={category?.icon}
+                            size={15}
+                            color={isPaid ? colors.positive : colors.textSecondary}
+                          />
+                        </View>
 
-                  <View style={styles.rowActions}>
-                    <Text style={[styles.statusBadgeText, isPaid && { color: colors.positive }]}>
-                      {isPaid ? 'Pago' : 'Pendente'}
-                    </Text>
-                    <Pressable
-                      accessibilityLabel={`Editar cadastro de ${fixedExpense.title}`}
-                      hitSlop={6}
-                      onPress={() => {
-                        setEditingFixed(fixedExpense);
-                        setFixedModalVisible(true);
-                      }}
-                      style={({ pressed }) => [styles.editBtn, pressed && styles.pressedMuted]}
-                    >
-                      <Pencil size={13} color={colors.textSecondary} strokeWidth={1.75} />
-                    </Pressable>
-                  </View>
+                        <Pressable
+                          onPress={() => void handleTogglePaid(item)}
+                          style={styles.body}
+                        >
+                          <Text
+                            style={[styles.itemTitle, isPaid && styles.itemTitlePaid]}
+                            numberOfLines={1}
+                          >
+                            {fixedExpense.title}
+                          </Text>
+                          <View style={styles.metaRow}>
+                            <Text style={styles.metaText} numberOfLines={1}>
+                              {category?.name ?? 'Sem categoria'} · Dia{' '}
+                              {String(fixedExpense.due_day).padStart(2, '0')}
+                            </Text>
+                            {isOverridden && (
+                              <View style={styles.overrideBadge}>
+                                <Text style={styles.overrideBadgeText}>Ajustado no mês</Text>
+                              </View>
+                            )}
+                            {!fixedExpense.is_active && (
+                              <View style={styles.overrideBadge}>
+                                <Text style={styles.overrideBadgeText}>Inativo</Text>
+                              </View>
+                            )}
+                          </View>
+                        </Pressable>
+
+                        <View style={styles.rightCol}>
+                          <Pressable
+                            onPress={() => setAmountModalItem(item)}
+                            style={({ pressed }) => [styles.amountBtn, pressed && styles.pressedMuted]}
+                          >
+                            <Text
+                              style={[
+                                styles.itemAmount,
+                                tabularNumsStyle,
+                                isPaid && { color: colors.positive },
+                              ]}
+                            >
+                              {formatBRL(effectiveAmount)}
+                            </Text>
+                            <SlidersHorizontal
+                              size={12}
+                              color={colors.textMuted}
+                              strokeWidth={1.75}
+                            />
+                          </Pressable>
+
+                          <View style={styles.rowActions}>
+                            <Text style={[styles.statusBadgeText, isPaid && { color: colors.positive }]}>
+                              {isPaid ? 'Pago' : 'Pendente'}
+                            </Text>
+                            <Pressable
+                              accessibilityLabel={`Editar cadastro de ${fixedExpense.title}`}
+                              hitSlop={6}
+                              onPress={() => {
+                                setEditingFixed(fixedExpense);
+                                setFixedModalVisible(true);
+                              }}
+                              style={({ pressed }) => [styles.editBtn, pressed && styles.pressedMuted]}
+                            >
+                              <Pencil size={13} color={colors.textSecondary} strokeWidth={1.75} />
+                            </Pressable>
+                          </View>
+                        </View>
+                      </View>
+                    );
+                  })}
                 </View>
               </View>
             );
@@ -307,10 +343,11 @@ export default function FixosScreen() {
       )}
 
       {/* Dica discreta */}
-      {fixedMonthItems.length > 0 && (
+      {fixedPeriodItems.length > 0 && (
         <Text style={styles.hintText}>
-          Toque no valor de uma conta para ajustá-la apenas em {formatMonthLabel(selectedMonth)}{' '}
-          (ex.: conta de luz variável), sem alterar o cadastro padrão.
+          {groupedByMonth.length > 1
+            ? 'Toque no valor de uma conta para ajustá-la apenas naquele mês (ex.: conta de luz variável), sem alterar o cadastro padrão.'
+            : `Toque no valor de uma conta para ajustá-la apenas em ${formatMonthLabel(groupedByMonth[0][0])} (ex.: conta de luz variável), sem alterar o cadastro padrão.`}
         </Text>
       )}
 
@@ -372,7 +409,7 @@ export default function FixosScreen() {
 
       <FixedPaymentAmountModal
         visible={Boolean(amountModalItem)}
-        monthKey={selectedMonth}
+        monthKey={amountModalItem?.monthKey ?? selectedMonth}
         item={amountModalItem}
         onClose={() => setAmountModalItem(null)}
         onSaveAmount={updateFixedMonthAmount}
@@ -525,6 +562,20 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     textAlign: 'center',
     maxWidth: 380,
+  },
+  groupsList: {
+    gap: 16,
+  },
+  monthGroup: {
+    gap: 6,
+  },
+  monthGroupHeader: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textSecondary,
+    paddingHorizontal: 4,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
   listCard: {
     backgroundColor: colors.surface,

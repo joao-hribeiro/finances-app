@@ -34,16 +34,19 @@ import {
 } from '@/services/financeService';
 import { colors, radii, tabularNumsStyle } from '@/theme/tokens';
 import type { Category, ExportScope, TransactionType } from '@/types/finance';
-import { formatMonthLabel } from '@/utils/dates';
+import { getMonthKeysBetween } from '@/utils/dates';
 import { buildCsvContent, buildJsonContent, exportFile } from '@/utils/exportData';
 
 export default function AjustesScreen() {
   const { isDesktop, isMobile } = useResponsive();
   const {
+    dateRange,
     selectedMonth,
+    isSingleMonth,
+    periodLabel,
     categories,
     categoriesMap,
-    monthTransactions,
+    periodTransactions,
     transactions,
     fixedExpenses,
     fixedPayments,
@@ -64,7 +67,7 @@ export default function AjustesScreen() {
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [catError, setCatError] = useState<string | null>(null);
 
-  const [exportScope, setExportScope] = useState<ExportScope>('month');
+  const [exportScope, setExportScope] = useState<ExportScope>('period');
   const [exporting, setExporting] = useState<'csv' | 'json' | null>(null);
   const [exportFeedback, setExportFeedback] = useState<{
     type: 'success' | 'error';
@@ -143,7 +146,12 @@ export default function AjustesScreen() {
     setExporting(format);
     setExportFeedback(null);
     try {
-      const suffix = exportScope === 'month' ? selectedMonth : 'completo';
+      const suffix =
+        exportScope === 'period'
+          ? isSingleMonth
+            ? selectedMonth
+            : `${dateRange.startDate}_a_${dateRange.endDate}`
+          : 'completo';
       if (exportScope === 'all') {
         const allData = await fetchAllDataForExport();
         const allMap = new Map(allData.categories.map((c) => [c.id, c]));
@@ -164,7 +172,7 @@ export default function AjustesScreen() {
         } else {
           const content = buildJsonContent({
             scope: 'all',
-            monthKey: selectedMonth,
+            monthKey: null,
             ...allData,
           });
           const result = await exportFile({
@@ -181,9 +189,12 @@ export default function AjustesScreen() {
           });
         }
       } else {
-        const monthPayments = fixedPayments.filter((p) => p.month_key === selectedMonth);
+        const monthKeysSet = new Set(
+          getMonthKeysBetween(dateRange.startDate, dateRange.endDate)
+        );
+        const periodPayments = fixedPayments.filter((p) => monthKeysSet.has(p.month_key));
         if (format === 'csv') {
-          const content = buildCsvContent(monthTransactions, categoriesMap);
+          const content = buildCsvContent(periodTransactions, categoriesMap);
           const result = await exportFile({
             filename: `financeiro-${suffix}.csv`,
             content,
@@ -193,17 +204,19 @@ export default function AjustesScreen() {
             type: 'success',
             text:
               result.method === 'download'
-                ? `CSV de ${formatMonthLabel(selectedMonth)} baixado com sucesso.`
-                : `CSV de ${formatMonthLabel(selectedMonth)} pronto para compartilhar.`,
+                ? `CSV de ${periodLabel} baixado com sucesso.`
+                : `CSV de ${periodLabel} pronto para compartilhar.`,
           });
         } else {
           const content = buildJsonContent({
-            scope: 'month',
-            monthKey: selectedMonth,
+            scope: 'period',
+            monthKey: isSingleMonth ? selectedMonth : null,
+            startDate: dateRange.startDate,
+            endDate: dateRange.endDate,
             categories,
-            transactions: monthTransactions,
+            transactions: periodTransactions,
             fixedExpenses,
-            fixedExpensePayments: monthPayments,
+            fixedExpensePayments: periodPayments,
           });
           const result = await exportFile({
             filename: `financeiro-${suffix}.json`,
@@ -214,8 +227,8 @@ export default function AjustesScreen() {
             type: 'success',
             text:
               result.method === 'download'
-                ? `JSON de ${formatMonthLabel(selectedMonth)} baixado com sucesso.`
-                : `JSON de ${formatMonthLabel(selectedMonth)} pronto para compartilhar.`,
+                ? `JSON de ${periodLabel} baixado com sucesso.`
+                : `JSON de ${periodLabel} pronto para compartilhar.`,
           });
         }
       }
@@ -450,17 +463,17 @@ export default function AjustesScreen() {
 
             <View style={styles.segmented}>
               <Pressable
-                onPress={() => setExportScope('month')}
-                style={[styles.segItem, exportScope === 'month' && styles.segItemActive]}
+                onPress={() => setExportScope('period')}
+                style={[styles.segItem, exportScope === 'period' && styles.segItemActive]}
               >
                 <Text
                   style={[
                     styles.segLabel,
-                    exportScope === 'month' && styles.segLabelActive,
+                    exportScope === 'period' && styles.segLabelActive,
                   ]}
                   numberOfLines={1}
                 >
-                  {formatMonthLabel(selectedMonth)}
+                  {periodLabel}
                 </Text>
               </Pressable>
               <Pressable

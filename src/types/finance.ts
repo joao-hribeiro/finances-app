@@ -4,7 +4,24 @@ export type EntryMode = 'eventual' | 'installment' | 'income';
 
 export type InstallmentAmountMode = 'total' | 'per_installment';
 
-export type ExportScope = 'month' | 'all';
+export type ExportScope = 'period' | 'all';
+
+export type PeriodPreset =
+  | 'this_month'
+  | 'last_month'
+  | 'last_7_days'
+  | 'last_30_days'
+  | 'last_3_months'
+  | 'last_6_months'
+  | 'this_year'
+  | 'last_year'
+  | 'custom';
+
+export interface DateRange {
+  startDate: string; // YYYY-MM-DD (inclusive)
+  endDate: string; // YYYY-MM-DD (inclusive)
+  preset: PeriodPreset;
+}
 
 export type StorageBackendType = 'supabase' | 'local-server' | 'local-device';
 
@@ -89,10 +106,28 @@ export interface FixedExpenseMonthItem {
   isPaid: boolean;
   paidAt: string | null;
   isOverridden: boolean;
+  monthKey: string; // YYYY-MM
+  dueDate: string; // YYYY-MM-DD
 }
 
 export interface MonthlySummary {
   monthKey: string;
+  totalIncome: number;
+  eventualExpenses: number;
+  installmentExpenses: number;
+  fixedExpensesTotal: number;
+  fixedPaidTotal: number;
+  fixedPendingTotal: number;
+  fixedPaidCount: number;
+  fixedTotalCount: number;
+  totalExpenses: number;
+  balance: number;
+}
+
+export interface PeriodSummary {
+  startDate: string;
+  endDate: string;
+  monthCount: number;
   totalIncome: number;
   eventualExpenses: number;
   installmentExpenses: number;
