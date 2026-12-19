@@ -404,7 +404,9 @@ export default function ExtratoScreen() {
                           style={[
                             styles.txAmount,
                             tabularNumsStyle,
-                            isIncome && { color: colors.positive },
+                            isIncome
+                              ? { color: colors.positive }
+                              : { color: colors.negative },
                           ]}
                         >
                           {isIncome ? '+' : '−'} {formatBRL(tx.amount)}

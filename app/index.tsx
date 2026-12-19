@@ -81,9 +81,6 @@ export default function DashboardScreen() {
     [monthTransactions]
   );
 
-  const variableTotal =
-    monthlySummary.eventualExpenses + monthlySummary.installmentExpenses;
-
   const balanceColor =
     monthlySummary.balance > 0
       ? colors.positive
@@ -209,11 +206,18 @@ export default function DashboardScreen() {
           {/* Grid de 3 KPI Cards */}
           <View style={[styles.kpiGrid, isMobile && styles.kpiGridMobile]}>
             {/* Receitas */}
-            <View style={styles.kpiCard}>
-              <Text style={styles.kpiLabel}>Receitas</Text>
+            <View style={[styles.kpiCard, isMobile && styles.kpiCardMobile]}>
+              <Text
+                style={[styles.kpiLabel, isMobile && styles.kpiLabelMobile]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                Receitas
+              </Text>
               <Text
                 style={[
                   styles.kpiValue,
+                  isMobile && styles.kpiValueMobile,
                   tabularNumsStyle,
                   monthlySummary.totalIncome > 0 && { color: colors.positive },
                 ]}
@@ -222,45 +226,51 @@ export default function DashboardScreen() {
               >
                 {formatBRL(monthlySummary.totalIncome)}
               </Text>
-              {monthlySummary.totalIncome === 0 ? (
-                <Pressable
-                  onPress={() => setRepeatModalVisible(true)}
-                  hitSlop={4}
-                >
-                  <Text style={styles.kpiActionLink}>Repetir do mês anterior →</Text>
-                </Pressable>
-              ) : (
-                <Text style={styles.kpiSub}>Entradas registradas no mês</Text>
-              )}
             </View>
 
             {/* Gastos Totais */}
-            <View style={styles.kpiCard}>
-              <Text style={styles.kpiLabel}>Gastos Totais</Text>
+            <View style={[styles.kpiCard, isMobile && styles.kpiCardMobile]}>
               <Text
-                style={[styles.kpiValue, tabularNumsStyle]}
+                style={[styles.kpiLabel, isMobile && styles.kpiLabelMobile]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                Gastos Totais
+              </Text>
+              <Text
+                style={[
+                  styles.kpiValue,
+                  isMobile && styles.kpiValueMobile,
+                  tabularNumsStyle,
+                ]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
                 {formatBRL(monthlySummary.totalExpenses)}
               </Text>
-              <Text style={[styles.kpiSub, tabularNumsStyle]} numberOfLines={1}>
-                Fixos {formatBRL(monthlySummary.fixedExpensesTotal)} · Var.{' '}
-                {formatBRL(variableTotal)}
-              </Text>
             </View>
 
             {/* Saldo Mensal */}
-            <View style={styles.kpiCard}>
-              <Text style={styles.kpiLabel}>Saldo Mensal</Text>
+            <View style={[styles.kpiCard, isMobile && styles.kpiCardMobile]}>
               <Text
-                style={[styles.kpiValue, tabularNumsStyle, { color: balanceColor }]}
+                style={[styles.kpiLabel, isMobile && styles.kpiLabelMobile]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                Saldo Mensal
+              </Text>
+              <Text
+                style={[
+                  styles.kpiValue,
+                  isMobile && styles.kpiValueMobile,
+                  tabularNumsStyle,
+                  { color: balanceColor },
+                ]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
                 {formatBRL(monthlySummary.balance)}
               </Text>
-              <Text style={styles.kpiSub}>Receitas − Gastos totais</Text>
             </View>
           </View>
 
@@ -515,16 +525,22 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   kpiGridMobile: {
-    flexDirection: 'column',
+    gap: 8,
   },
   kpiCard: {
     flex: 1,
+    minWidth: 0,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radii.lg,
     padding: 18,
     gap: 6,
+  },
+  kpiCardMobile: {
+    paddingHorizontal: 10,
+    paddingVertical: 12,
+    gap: 4,
   },
   kpiLabel: {
     fontSize: 12,
@@ -533,20 +549,19 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
+  kpiLabelMobile: {
+    fontSize: 10,
+    letterSpacing: 0.2,
+  },
   kpiValue: {
     fontSize: 26,
     fontWeight: '700',
     color: colors.textPrimary,
     letterSpacing: -0.5,
   },
-  kpiSub: {
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
-  kpiActionLink: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.textPrimary,
+  kpiValueMobile: {
+    fontSize: 15,
+    letterSpacing: -0.3,
   },
   twoColGrid: {
     flexDirection: 'row',
