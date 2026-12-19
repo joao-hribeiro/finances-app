@@ -56,7 +56,6 @@ export default function DashboardScreen() {
     refreshAll,
     openQuickEntry,
     loadDemoDataAction,
-    openSupabaseGuide,
   } = useFinance();
 
   const [repeatModalVisible, setRepeatModalVisible] = useState(false);
@@ -192,10 +191,10 @@ export default function DashboardScreen() {
               )}
             </Pressable>
             <Pressable
-              onPress={openSupabaseGuide}
+              onPress={() => router.push('/ajustes')}
               style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedMuted]}
             >
-              <Text style={styles.secondaryBtnText}>Configurar Supabase</Text>
+              <Text style={styles.secondaryBtnText}>Configurar armazenamento</Text>
             </Pressable>
           </View>
         </View>

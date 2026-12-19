@@ -16,6 +16,7 @@ function AppContent() {
     refreshAll,
     refreshing,
     loading,
+    updateStorageConfig,
     supabaseGuideVisible,
     closeSupabaseGuide,
   } = useFinance();
@@ -25,6 +26,7 @@ function AppContent() {
       <SetupRequiredView
         mode="schema"
         onRetry={() => void refreshAll()}
+        onSwitchToLocal={() => void updateStorageConfig({ mode: 'local-device' })}
         retrying={refreshing || loading}
       />
     );
@@ -41,7 +43,7 @@ function AppContent() {
         animationType="slide"
         onRequestClose={closeSupabaseGuide}
       >
-        <SetupRequiredView mode="env" onClose={closeSupabaseGuide} />
+        <SetupRequiredView mode="guide" onClose={closeSupabaseGuide} />
       </Modal>
     </>
   );

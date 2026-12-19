@@ -8,14 +8,15 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Database, RefreshCw, Terminal } from 'lucide-react-native';
+import { Cloud, Database, RefreshCw } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radii } from '@/theme/tokens';
 
 interface SetupRequiredViewProps {
-  mode: 'env' | 'schema';
+  mode: 'guide' | 'schema';
   onRetry?: () => void;
   onClose?: () => void;
+  onSwitchToLocal?: () => void;
   retrying?: boolean;
 }
 
@@ -23,42 +24,43 @@ export function SetupRequiredView({
   mode,
   onRetry,
   onClose,
+  onSwitchToLocal,
   retrying = false,
 }: SetupRequiredViewProps) {
-  const isEnv = mode === 'env';
+  const isGuide = mode === 'guide';
 
   return (
     <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.card}>
           <View style={styles.iconWrap}>
-            {isEnv ? (
-              <Terminal size={22} color={colors.textPrimary} strokeWidth={1.75} />
+            {isGuide ? (
+              <Cloud size={22} color={colors.textPrimary} strokeWidth={1.75} />
             ) : (
               <Database size={22} color={colors.textPrimary} strokeWidth={1.75} />
             )}
           </View>
 
           <Text style={styles.title}>
-            {isEnv ? 'Configure o Supabase para começar' : 'Crie as tabelas no Supabase'}
+            {isGuide ? 'Como conectar o Supabase' : 'Crie as tabelas no Supabase'}
           </Text>
 
           <Text style={styles.subtitle}>
-            {isEnv
-              ? 'Este aplicativo não usa tela de login e sincroniza seus dados diretamente com o seu projeto gratuito do Supabase. Preencha as variáveis de ambiente no arquivo .env e reinicie o Expo.'
+            {isGuide
+              ? 'Este aplicativo não embute credenciais na compilação. Você pode conectar seu próprio projeto gratuito do Supabase diretamente pela interface em Ajustes.'
               : 'A conexão com o Supabase funcionou, mas as tabelas do aplicativo ainda não foram criadas neste projeto.'}
           </Text>
 
           <View style={styles.steps}>
-            {isEnv ? (
+            {isGuide ? (
               <>
                 <View style={styles.step}>
                   <Text style={styles.stepNumber}>1</Text>
                   <View style={styles.stepBody}>
                     <Text style={styles.stepTitle}>Crie um projeto gratuito no Supabase</Text>
                     <Text style={styles.stepText}>
-                      Em supabase.com, crie um novo projeto e execute o conteúdo de{' '}
-                      <Text style={styles.inlineCode}>supabase/schema.sql</Text> no SQL Editor.
+                      Em supabase.com, crie um novo projeto para armazenar seus dados financeiros
+                      na nuvem.
                     </Text>
                   </View>
                 </View>
@@ -66,30 +68,26 @@ export function SetupRequiredView({
                 <View style={styles.step}>
                   <Text style={styles.stepNumber}>2</Text>
                   <View style={styles.stepBody}>
-                    <Text style={styles.stepTitle}>Copie .env.example para .env</Text>
+                    <Text style={styles.stepTitle}>Execute o arquivo supabase/schema.sql</Text>
                     <Text style={styles.stepText}>
-                      Preencha com a URL do projeto e a chave anônima (ou publishable) em Project
-                      Settings → API:
+                      No painel do Supabase, acesse SQL Editor → New query, cole o conteúdo de{' '}
+                      <Text style={styles.inlineCode}>supabase/schema.sql</Text> e clique em Run.
                     </Text>
-                    <View style={styles.codeBox}>
-                      <Text style={styles.codeText}>
-                        {'EXPO_PUBLIC_SUPABASE_URL=https://seu-projeto.supabase.co\nEXPO_PUBLIC_SUPABASE_ANON_KEY=sua-chave-aqui'}
-                      </Text>
-                    </View>
                   </View>
                 </View>
 
                 <View style={styles.step}>
                   <Text style={styles.stepNumber}>3</Text>
                   <View style={styles.stepBody}>
-                    <Text style={styles.stepTitle}>Reinicie o servidor Expo</Text>
+                    <Text style={styles.stepTitle}>Configure direto no aplicativo</Text>
                     <Text style={styles.stepText}>
-                      Após salvar o <Text style={styles.inlineCode}>.env</Text>, pare o terminal e
-                      execute novamente:
+                      Copie a URL do projeto e a chave anon/publishable em Project Settings → API
+                      e cole em{' '}
+                      <Text style={styles.inlineCode}>
+                        Ajustes → Armazenamento e sincronização → Supabase (nuvem)
+                      </Text>
+                      .
                     </Text>
-                    <View style={styles.codeBox}>
-                      <Text style={styles.codeText}>npx expo start -c</Text>
-                    </View>
                   </View>
                 </View>
               </>
@@ -119,7 +117,7 @@ export function SetupRequiredView({
             )}
           </View>
 
-          {!isEnv && onRetry && (
+          {!isGuide && onRetry && (
             <Pressable
               disabled={retrying}
               onPress={onRetry}
@@ -140,18 +138,31 @@ export function SetupRequiredView({
             </Pressable>
           )}
 
+          {!isGuide && onSwitchToLocal && (
+            <Pressable
+              disabled={retrying}
+              onPress={onSwitchToLocal}
+              style={({ pressed }) => [
+                styles.closeGuideBtn,
+                pressed && styles.pressed,
+                retrying && styles.disabled,
+              ]}
+            >
+              <Text style={styles.closeGuideText}>Voltar para armazenamento local</Text>
+            </Pressable>
+          )}
+
           {onClose && (
             <Pressable
               onPress={onClose}
               style={({ pressed }) => [styles.closeGuideBtn, pressed && styles.pressed]}
             >
-              <Text style={styles.closeGuideText}>Continuar no modo local</Text>
+              <Text style={styles.closeGuideText}>Fechar</Text>
             </Pressable>
           )}
 
           <Text style={styles.footerNote}>
-            Consulte o arquivo <Text style={styles.inlineCode}>README.md</Text> para o passo a
-            passo completo de configuração.
+            Suas credenciais ficam salvas apenas neste dispositivo ou navegador.
           </Text>
         </View>
       </ScrollView>
@@ -246,20 +257,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.textPrimary,
     backgroundColor: colors.surfaceMuted,
-  },
-  codeBox: {
-    marginTop: 6,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.md,
-    padding: 12,
-  },
-  codeText: {
-    fontFamily: monoFont,
-    fontSize: 12,
-    lineHeight: 18,
-    color: colors.textPrimary,
   },
   retryButton: {
     marginTop: 4,

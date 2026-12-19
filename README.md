@@ -44,25 +44,16 @@ npm run web
 npx expo start
 ```
 
-> Para apontar o Expo Go no celular para o servidor local do computador (mantendo tudo no `data/financeiro.json`), defina `EXPO_PUBLIC_LOCAL_API_URL=http://<IP-DO-SEU-PC>:3333` no `.env` e reinicie com `npx expo start -c`.
+> Para apontar o celular (Expo Go ou APK) ou outro navegador para o servidor local do computador (mantendo tudo no `data/financeiro.json`), abra **Ajustes → Armazenamento e sincronização → Configurar local dos dados**, escolha **Servidor local**, informe `http://<IP-DO-SEU-PC>:3333` e toque em **Salvar e conectar**.
 
 ### Opção 3 — Nuvem com Supabase (sincronização pela internet)
 
 1. Crie um projeto gratuito em [https://supabase.com](https://supabase.com).
 2. No menu lateral, abra **SQL Editor** → **New query**, cole [`supabase/schema.sql`](./supabase/schema.sql) e clique em **Run**.
-3. Copie `.env.example` para `.env`:
-   - **Windows (PowerShell):** `Copy-Item .env.example .env`
-   - **macOS/Linux:** `cp .env.example .env`
-4. Preencha com as credenciais de **Project Settings** → **API**:
+3. No painel do Supabase, acesse **Project Settings** → **API** e copie a URL do projeto e a chave `anon`/`publishable`.
+4. No aplicativo (web ou mobile), abra **Ajustes → Armazenamento e sincronização → Configurar local dos dados**, escolha **Supabase (nuvem)**, cole os dois campos, teste a conexão e toque em **Salvar e conectar**.
 
-```env
-EXPO_PUBLIC_SUPABASE_URL=https://seu-projeto.supabase.co
-EXPO_PUBLIC_SUPABASE_ANON_KEY=sua-chave-anon-ou-publishable-aqui
-```
-
-5. Reinicie o Expo com cache limpo: `npx expo start -c`.
-
-> Quando `EXPO_PUBLIC_SUPABASE_URL` e `EXPO_PUBLIC_SUPABASE_ANON_KEY` estão preenchidos (e `EXPO_PUBLIC_STORAGE_MODE` não é `local`), o app usa automaticamente o Supabase.
+> Nenhuma credencial de armazenamento é injetada durante a compilação da versão web ou mobile. Tudo fica salvo localmente no próprio dispositivo/navegador via `AsyncStorage`.
 
 ---
 
@@ -94,8 +85,8 @@ O workflow [`.github/workflows/build-android-apk.yml`](./.github/workflows/build
 
 - **Onde baixar o APK no celular:** abra o repositório no GitHub → **Releases** → **latest** e baixe `financeiro-latest.apk` (também disponível em **Actions → build → Artifacts** por 30 dias).
 - **Secrets opcionais no GitHub** (*Settings → Secrets and variables → Actions*):
-  - `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_LOCAL_API_URL` (se quiser embutir sincronização com Supabase ou servidor local no APK).
   - `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (se quiser assinar com um keystore próprio; sem eles, o build usa a assinatura padrão de desenvolvimento para instalação direta).
+  - Nenhuma credencial de armazenamento (`Supabase` ou `Servidor local`) é injetada no APK — cada usuário escolhe e configura o local dos dados diretamente em **Ajustes → Armazenamento e sincronização**.
 
 ---
 

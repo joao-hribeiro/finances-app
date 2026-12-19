@@ -8,8 +8,15 @@ import React, {
   useState,
 } from 'react';
 import { Platform } from 'react-native';
-import { resolveStorageBackend } from '@/lib/storageMode';
-import { supabase } from '@/lib/supabase';
+import {
+  clearSavedStorageCredentials,
+  getStorageConfigSnapshot,
+  resolveStorageBackend,
+  saveStorageConfig,
+  type SaveStorageConfigInput,
+  type StorageConfigSnapshot,
+} from '@/lib/storageMode';
+import { getSupabaseClient } from '@/lib/supabase';
 import {
   fetchCategories,
   fetchFixedExpenses,
@@ -64,7 +71,10 @@ interface FinanceContextValue {
   // Backend / modo de armazenamento
   storageBackend: StorageBackendType;
   localApiUrl: string | null;
+  storageConfig: StorageConfigSnapshot;
   storageReady: boolean;
+  updateStorageConfig: (input: SaveStorageConfigInput) => Promise<StorageConfigSnapshot>;
+  resetStorageConfig: () => Promise<StorageConfigSnapshot>;
 
   // Período selecionado
   dateRange: DateRange;
@@ -128,9 +138,14 @@ interface FinanceContextValue {
 const FinanceContext = createContext<FinanceContextValue | null>(null);
 
 export function FinanceProvider({ children }: { children: React.ReactNode }) {
-  const [storageBackend, setStorageBackend] = useState<StorageBackendType>('local-device');
-  const [localApiUrl, setLocalApiUrl] = useState<string | null>(null);
+  const [storageConfig, setStorageConfig] = useState<StorageConfigSnapshot>(() =>
+    getStorageConfigSnapshot()
+  );
+  const [storageVersion, setStorageVersion] = useState<number>(0);
   const [storageReady, setStorageReady] = useState<boolean>(false);
+
+  const storageBackend = storageConfig.backend;
+  const localApiUrl = storageConfig.apiBaseUrl;
 
   const [dateRange, setDateRange] = useState<DateRange>(() =>
     buildDateRangeForPreset('this_month')
@@ -173,18 +188,37 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const hasLoadedOnceRef = useRef(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Detecta backend (Supabase -> Servidor Local -> Dispositivo Local)
+  // Detecta backend (configuração salva -> Servidor Local na web -> Dispositivo Local)
   useEffect(() => {
     let active = true;
     resolveStorageBackend().then((cfg) => {
       if (!active) return;
-      setStorageBackend(cfg.backend);
-      setLocalApiUrl(cfg.apiBaseUrl);
+      setStorageConfig(cfg);
       setStorageReady(true);
     });
     return () => {
       active = false;
     };
+  }, []);
+
+  const updateStorageConfig = useCallback(async (input: SaveStorageConfigInput) => {
+    const next = await saveStorageConfig(input);
+    hasLoadedOnceRef.current = false;
+    setSchemaMissing(false);
+    setError(null);
+    setStorageConfig(next);
+    setStorageVersion((v) => v + 1);
+    return next;
+  }, []);
+
+  const resetStorageConfig = useCallback(async () => {
+    const next = await clearSavedStorageCredentials();
+    hasLoadedOnceRef.current = false;
+    setSchemaMissing(false);
+    setError(null);
+    setStorageConfig(next);
+    setStorageVersion((v) => v + 1);
+    return next;
   }, []);
 
   const refreshAll = useCallback(
@@ -255,11 +289,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     [storageReady, storageBackend]
   );
 
-  // Carrega dados quando o backend fica pronto ou o período selecionado muda
+  // Carrega dados quando o backend fica pronto, troca de armazenamento ou o período selecionado muda
   useEffect(() => {
     if (!storageReady) return;
     void refreshAll({ silent: hasLoadedOnceRef.current });
-  }, [storageReady, dateRange.startDate, dateRange.endDate, refreshAll]);
+  }, [storageReady, dateRange.startDate, dateRange.endDate, storageVersion, refreshAll]);
 
   // Sincronização em tempo real conforme o backend ativo
   useEffect(() => {
@@ -275,8 +309,9 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     };
 
     // 1. Supabase Realtime
-    if (storageBackend === 'supabase' && supabase) {
-      const client = supabase;
+    const activeSupabase = storageBackend === 'supabase' ? getSupabaseClient() : null;
+    if (storageBackend === 'supabase' && activeSupabase) {
+      const client = activeSupabase;
       const channel = client
         .channel('financeiro-realtime')
         .on(
@@ -364,7 +399,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       unsubLocal();
       removeStorageListener?.();
     };
-  }, [storageReady, storageBackend, localApiUrl, refreshAll]);
+  }, [storageReady, storageBackend, localApiUrl, storageVersion, refreshAll]);
 
   const selectPreset = useCallback((preset: Exclude<PeriodPreset, 'custom'>) => {
     setDateRange(buildDateRangeForPreset(preset));
@@ -610,7 +645,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     () => ({
       storageBackend,
       localApiUrl,
+      storageConfig,
       storageReady,
+      updateStorageConfig,
+      resetStorageConfig,
       dateRange,
       setDateRange,
       selectPreset,
@@ -655,7 +693,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     [
       storageBackend,
       localApiUrl,
+      storageConfig,
       storageReady,
+      updateStorageConfig,
+      resetStorageConfig,
       dateRange,
       selectPreset,
       setCustomDateRange,
