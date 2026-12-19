@@ -272,16 +272,20 @@ export function PeriodFilter({
   const rangeMax = draftStartIso <= draftEndIso ? draftEndIso : draftStartIso;
 
   return (
-    <View style={[styles.wrapper, compact && styles.wrapperCompact]}>
-      <View style={styles.selector}>
+    <View style={styles.wrapper}>
+      <View style={[styles.selector, compact && styles.selectorCompact]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Período anterior"
           onPress={() => onShift(-1)}
           hitSlop={6}
-          style={({ pressed }) => [styles.arrowBtn, pressed && styles.pressed]}
+          style={({ pressed }) => [
+            styles.arrowBtn,
+            compact && styles.arrowBtnCompact,
+            pressed && styles.pressed,
+          ]}
         >
-          <ChevronLeft size={18} color={colors.textPrimary} strokeWidth={1.75} />
+          <ChevronLeft size={compact ? 16 : 18} color={colors.textPrimary} strokeWidth={1.75} />
         </Pressable>
 
         <Pressable
@@ -294,11 +298,17 @@ export function PeriodFilter({
             pressed && styles.pressed,
           ]}
         >
-          <Calendar size={14} color={colors.textSecondary} strokeWidth={1.75} />
-          <Text style={[styles.label, compact && styles.labelCompact]} numberOfLines={1}>
+          {!compact && (
+            <Calendar size={14} color={colors.textSecondary} strokeWidth={1.75} />
+          )}
+          <Text
+            style={[styles.label, compact && styles.labelCompact]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
             {formatDateRangeLabel(dateRange, { compact })}
           </Text>
-          <ChevronDown size={14} color={colors.textSecondary} strokeWidth={1.75} />
+          <ChevronDown size={13} color={colors.textSecondary} strokeWidth={1.75} />
         </Pressable>
 
         <Pressable
@@ -306,9 +316,13 @@ export function PeriodFilter({
           accessibilityLabel="Próximo período"
           onPress={() => onShift(1)}
           hitSlop={6}
-          style={({ pressed }) => [styles.arrowBtn, pressed && styles.pressed]}
+          style={({ pressed }) => [
+            styles.arrowBtn,
+            compact && styles.arrowBtnCompact,
+            pressed && styles.pressed,
+          ]}
         >
-          <ChevronRight size={18} color={colors.textPrimary} strokeWidth={1.75} />
+          <ChevronRight size={compact ? 16 : 18} color={colors.textPrimary} strokeWidth={1.75} />
         </Pressable>
       </View>
 
@@ -317,9 +331,13 @@ export function PeriodFilter({
           accessibilityRole="button"
           accessibilityLabel="Voltar para este mês"
           onPress={onResetCurrentMonth}
-          style={({ pressed }) => [styles.todayPill, pressed && styles.pressed]}
+          style={({ pressed }) => [
+            styles.todayPill,
+            compact && styles.todayPillCompact,
+            pressed && styles.pressed,
+          ]}
         >
-          <Text style={styles.todayText}>Este mês</Text>
+          <Text style={styles.todayText}>{compact ? 'Hoje' : 'Este mês'}</Text>
         </Pressable>
       )}
 
@@ -471,79 +489,81 @@ export function PeriodFilter({
                       </View>
                     </View>
 
-                    {/* Mini calendário */}
-                    <View style={styles.calendarBox}>
-                      <View style={styles.calHeader}>
-                        <Pressable
-                          accessibilityLabel="Mês anterior no calendário"
-                          onPress={() => shiftCalendarMonth(-1)}
-                          hitSlop={6}
-                          style={({ pressed }) => [styles.calNavBtn, pressed && styles.pressed]}
-                        >
-                          <ChevronLeft size={16} color={colors.textPrimary} strokeWidth={1.75} />
-                        </Pressable>
-                        <Text style={styles.calTitle}>
-                          {MONTH_NAMES_PT[viewMonth1 - 1]} {viewYear}
-                        </Text>
-                        <Pressable
-                          accessibilityLabel="Próximo mês no calendário"
-                          onPress={() => shiftCalendarMonth(1)}
-                          hitSlop={6}
-                          style={({ pressed }) => [styles.calNavBtn, pressed && styles.pressed]}
-                        >
-                          <ChevronRight size={16} color={colors.textPrimary} strokeWidth={1.75} />
-                        </Pressable>
-                      </View>
+                    {/* Mini calendário apenas no desktop/tablet para manter o mobile simples */}
+                    {!compact && (
+                      <View style={styles.calendarBox}>
+                        <View style={styles.calHeader}>
+                          <Pressable
+                            accessibilityLabel="Mês anterior no calendário"
+                            onPress={() => shiftCalendarMonth(-1)}
+                            hitSlop={6}
+                            style={({ pressed }) => [styles.calNavBtn, pressed && styles.pressed]}
+                          >
+                            <ChevronLeft size={16} color={colors.textPrimary} strokeWidth={1.75} />
+                          </Pressable>
+                          <Text style={styles.calTitle}>
+                            {MONTH_NAMES_PT[viewMonth1 - 1]} {viewYear}
+                          </Text>
+                          <Pressable
+                            accessibilityLabel="Próximo mês no calendário"
+                            onPress={() => shiftCalendarMonth(1)}
+                            hitSlop={6}
+                            style={({ pressed }) => [styles.calNavBtn, pressed && styles.pressed]}
+                          >
+                            <ChevronRight size={16} color={colors.textPrimary} strokeWidth={1.75} />
+                          </Pressable>
+                        </View>
 
-                      <View style={styles.weekRow}>
-                        {WEEKDAY_LABELS.map((wd, idx) => (
-                          <View key={idx} style={styles.weekCell}>
-                            <Text style={styles.weekLabel}>{wd}</Text>
-                          </View>
-                        ))}
-                      </View>
+                        <View style={styles.weekRow}>
+                          {WEEKDAY_LABELS.map((wd, idx) => (
+                            <View key={idx} style={styles.weekCell}>
+                              <Text style={styles.weekLabel}>{wd}</Text>
+                            </View>
+                          ))}
+                        </View>
 
-                      <View style={styles.daysGrid}>
-                        {calendarCells.map((cell) => {
-                          const isStart = cell.iso === rangeMin;
-                          const isEnd = cell.iso === rangeMax;
-                          const isBoundary = isStart || isEnd;
-                          const inRange = cell.iso > rangeMin && cell.iso < rangeMax;
-                          const isToday = cell.iso === todayIso;
+                        <View style={styles.daysGrid}>
+                          {calendarCells.map((cell) => {
+                            const isStart = cell.iso === rangeMin;
+                            const isEnd = cell.iso === rangeMax;
+                            const isBoundary = isStart || isEnd;
+                            const inRange = cell.iso > rangeMin && cell.iso < rangeMax;
+                            const isToday = cell.iso === todayIso;
 
-                          return (
-                            <Pressable
-                              key={cell.iso}
-                              onPress={() => handleDayPress(cell.iso)}
-                              style={[
-                                styles.dayCell,
-                                inRange && styles.dayCellInRange,
-                                isBoundary && styles.dayCellBoundary,
-                                isToday && !isBoundary && styles.dayCellToday,
-                              ]}
-                            >
-                              <Text
+                            return (
+                              <Pressable
+                                key={cell.iso}
+                                onPress={() => handleDayPress(cell.iso)}
                                 style={[
-                                  styles.dayText,
-                                  tabularNumsStyle,
-                                  !cell.inMonth && styles.dayTextMuted,
-                                  isToday && !isBoundary && styles.dayTextToday,
-                                  isBoundary && styles.dayTextBoundary,
+                                  styles.dayCell,
+                                  inRange && styles.dayCellInRange,
+                                  isBoundary && styles.dayCellBoundary,
+                                  isToday && !isBoundary && styles.dayCellToday,
                                 ]}
                               >
-                                {cell.day}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
+                                <Text
+                                  style={[
+                                    styles.dayText,
+                                    tabularNumsStyle,
+                                    !cell.inMonth && styles.dayTextMuted,
+                                    isToday && !isBoundary && styles.dayTextToday,
+                                    isBoundary && styles.dayTextBoundary,
+                                  ]}
+                                >
+                                  {cell.day}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
 
-                      <Text style={styles.calHint}>
-                        {pickingEndDay
-                          ? 'Agora toque na data final do intervalo.'
-                          : 'Toque em uma data inicial e depois na data final.'}
-                      </Text>
-                    </View>
+                        <Text style={styles.calHint}>
+                          {pickingEndDay
+                            ? 'Agora toque na data final do intervalo.'
+                            : 'Toque em uma data inicial e depois na data final.'}
+                        </Text>
+                      </View>
+                    )}
                   </>
                 ) : (
                   <View style={styles.calendarBox}>
@@ -567,44 +587,48 @@ export function PeriodFilter({
                       </Pressable>
                     </View>
 
-                    <View style={styles.monthsGrid}>
-                      {MONTH_SHORT_PT.map((label, idx) => {
-                        const month1 = idx + 1;
-                        const key = `${monthGridYear}-${pad2(month1)}`;
-                        const minKey =
-                          draftRangeStartKey <= draftRangeEndKey
-                            ? draftRangeStartKey
-                            : draftRangeEndKey;
-                        const maxKey =
-                          draftRangeStartKey <= draftRangeEndKey
-                            ? draftRangeEndKey
-                            : draftRangeStartKey;
-                        const isBoundary = key === minKey || key === maxKey;
-                        const inRange = key > minKey && key < maxKey;
+                    <View style={styles.monthsRows}>
+                      {[0, 4, 8].map((rowStart) => (
+                        <View key={rowStart} style={styles.monthsRow}>
+                          {MONTH_SHORT_PT.slice(rowStart, rowStart + 4).map((label, offset) => {
+                            const month1 = rowStart + offset + 1;
+                            const key = `${monthGridYear}-${pad2(month1)}`;
+                            const minKey =
+                              draftRangeStartKey <= draftRangeEndKey
+                                ? draftRangeStartKey
+                                : draftRangeEndKey;
+                            const maxKey =
+                              draftRangeStartKey <= draftRangeEndKey
+                                ? draftRangeEndKey
+                                : draftRangeStartKey;
+                            const isBoundary = key === minKey || key === maxKey;
+                            const inRange = key > minKey && key < maxKey;
 
-                        return (
-                          <Pressable
-                            key={key}
-                            onPress={() => handleMonthPress(month1)}
-                            style={({ pressed }) => [
-                              styles.monthCell,
-                              inRange && styles.monthCellInRange,
-                              isBoundary && styles.monthCellBoundary,
-                              pressed && !isBoundary && styles.pressed,
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.monthCellText,
-                                inRange && styles.monthCellTextInRange,
-                                isBoundary && styles.monthCellTextBoundary,
-                              ]}
-                            >
-                              {label}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
+                            return (
+                              <Pressable
+                                key={key}
+                                onPress={() => handleMonthPress(month1)}
+                                style={({ pressed }) => [
+                                  styles.monthCell,
+                                  inRange && styles.monthCellInRange,
+                                  isBoundary && styles.monthCellBoundary,
+                                  pressed && !isBoundary && styles.pressed,
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.monthCellText,
+                                    inRange && styles.monthCellTextInRange,
+                                    isBoundary && styles.monthCellTextBoundary,
+                                  ]}
+                                >
+                                  {label}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      ))}
                     </View>
 
                     <Text style={styles.calHint}>
@@ -659,9 +683,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     flexWrap: 'wrap',
-  },
-  wrapperCompact: {
-    flexWrap: 'nowrap',
+    maxWidth: '100%',
   },
   selector: {
     flexDirection: 'row',
@@ -672,6 +694,12 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     height: 40,
     paddingHorizontal: 4,
+    maxWidth: '100%',
+    flexShrink: 1,
+  },
+  selectorCompact: {
+    height: 36,
+    paddingHorizontal: 2,
   },
   arrowBtn: {
     width: 32,
@@ -679,6 +707,11 @@ const styles = StyleSheet.create({
     borderRadius: radii.sm,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
+  },
+  arrowBtnCompact: {
+    width: 28,
+    height: 28,
   },
   centerBtn: {
     flexDirection: 'row',
@@ -688,18 +721,21 @@ const styles = StyleSheet.create({
     height: 32,
     paddingHorizontal: 10,
     borderRadius: radii.sm,
-    minWidth: 150,
+    minWidth: 140,
+    flexShrink: 1,
   },
   centerBtnCompact: {
-    minWidth: 120,
+    minWidth: 0,
     paddingHorizontal: 6,
     gap: 4,
+    height: 28,
   },
   label: {
     fontSize: 14,
     fontWeight: '600',
     color: colors.textPrimary,
     textAlign: 'center',
+    flexShrink: 1,
   },
   labelCompact: {
     fontSize: 13,
@@ -713,6 +749,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
+  },
+  todayPillCompact: {
+    height: 30,
+    paddingHorizontal: 10,
   },
   todayText: {
     fontSize: 12,
@@ -956,14 +997,15 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '600',
   },
-  monthsGrid: {
+  monthsRows: {
+    gap: 8,
+  },
+  monthsRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 8,
   },
   monthCell: {
-    width: '23%',
-    flexGrow: 1,
+    flex: 1,
     height: 40,
     borderRadius: radii.md,
     borderWidth: 1,
