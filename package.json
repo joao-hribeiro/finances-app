@@ -34,6 +34,11 @@
     "local:server": "node server/local-server.mjs",
     "serve:local": "npm run build:web && node server/local-server.mjs",
     "sync:nubank": "node scripts/sync-pluggy.mjs",
+    "version:apk": "node scripts/version-apk.mjs",
+    "version:check": "node scripts/version-apk.mjs --dry-run",
+    "version:patch": "node scripts/version-apk.mjs --bump patch",
+    "version:minor": "node scripts/version-apk.mjs --bump minor",
+    "version:major": "node scripts/version-apk.mjs --bump major",
     "typecheck": "tsc --noEmit"
   },
   "private": true

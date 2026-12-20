@@ -83,7 +83,12 @@ Funciona **direto no app Android (APK)** (sem precisar do PC ligado) **e** tamb�
 
 O workflow [`.github/workflows/build-android-apk.yml`](./.github/workflows/build-android-apk.yml) roda automaticamente em todo `push` na branch `main` (ou manualmente na aba **Actions**) e gera um **APK standalone (`assembleRelease`)** pronto para instalar no Android — sem precisar de conta paga ou secrets obrigatórios.
 
-- **Onde baixar o APK no celular:** abra o repositório no GitHub → **Releases** → **latest** e baixe `financeiro-latest.apk` (também disponível em **Actions → build → Artifacts** por 30 dias).
+- **Onde baixar o APK no celular:** abra o repositório no GitHub → **Releases** e baixe `financeiro-vX.Y.Z.apk` (ou `financeiro-latest.apk` na release `latest`, também disponível em **Actions → build → Artifacts** por 30 dias).
+- **Versionamento automático (SemVer):** a cada geração do APK, o script [`scripts/version-apk.mjs`](./scripts/version-apk.mjs) analisa os commits desde a última tag `v*` usando **Conventional Commits** e sincroniza `package.json`, `package-lock.json`, `app.json` (`expo.version` e `expo.android.versionCode` sempre crescente), cria a tag `vX.Y.Z` e publica a release versionada (com commit `chore(release): vX.Y.Z [skip ci]`):
+  - `BREAKING CHANGE:` ou `<tipo>!:` → incrementa **MAJOR** (`X+1.0.0`)
+  - `feat:` ou `feat(escopo):` → incrementa **MINOR** (`X.Y+1.0`)
+  - `fix:`, `perf:`, `refactor:` ou demais commits → incrementa **PATCH** (`X.Y.Z+1`)
+  - Na aba **Actions** (`workflow_dispatch`), você também pode forçar `patch`, `minor`, `major` ou `none`.
 - **Secrets opcionais no GitHub** (*Settings → Secrets and variables → Actions*):
   - `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (se quiser assinar com um keystore próprio; sem eles, o build usa a assinatura padrão de desenvolvimento para instalação direta).
   - Nenhuma credencial de armazenamento (`Supabase` ou `Servidor local`) é injetada no APK — cada usuário escolhe e configura o local dos dados diretamente em **Ajustes → Armazenamento e sincronização**.
@@ -96,6 +101,11 @@ O workflow [`.github/workflows/build-android-apk.yml`](./.github/workflows/build
 npm run serve:local   # Gera dist/ e hospeda localmente em http://localhost:3333
 npm run local:server  # Apenas inicia o servidor local (porta 3333)
 npm run sync:nubank   # Executa uma sincronização avulsa com o Meu Pluggy via terminal
+npm run version:check # Simula o próximo bump SemVer sem alterar arquivos
+npm run version:apk   # Aplica o próximo bump SemVer automático (Conventional Commits)
+npm run version:patch # Incrementa versão PATCH (0.0.x) em package.json e app.json
+npm run version:minor # Incrementa versão MINOR (0.x.0) em package.json e app.json
+npm run version:major # Incrementa versão MAJOR (x.0.0) em package.json e app.json
 npm run build:web     # Exporta o bundle web para dist/
 npm run web           # Abre o servidor de desenvolvimento Expo Web
 npm start             # Inicia o Expo para iOS/Android via Expo Go
