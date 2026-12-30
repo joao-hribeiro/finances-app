@@ -1,4 +1,4 @@
-# Financeiro — Controle Financeiro Pessoal
+# finances-app — Controle Financeiro Pessoal
 
 Aplicativo minimalista de controle financeiro pessoal feito com **React Native + Expo (TypeScript e Expo Router)**, compatível com **iOS, Android (via Expo Go)** e **Web (navegador)**. Funciona **100% localmente** (sem conta e sem Supabase) **ou** sincronizado na nuvem com **Supabase**.
 
@@ -83,7 +83,7 @@ Funciona **direto no app Android (APK)** (sem precisar do PC ligado) **e** tamb�
 
 O workflow [`.github/workflows/build-android-apk.yml`](./.github/workflows/build-android-apk.yml) roda automaticamente em todo `push` na branch `main` (ou manualmente na aba **Actions**) e gera um **APK standalone (`assembleRelease`)** pronto para instalar no Android — sem precisar de conta paga ou secrets obrigatórios.
 
-- **Onde baixar o APK no celular:** abra o repositório no GitHub → **Releases** e baixe `financeiro-vX.Y.Z.apk` (ou `financeiro-latest.apk` na release `latest`, também disponível em **Actions → build → Artifacts** por 30 dias).
+- **Onde baixar o APK no celular:** abra o repositório no GitHub → **Releases** e baixe `finances-app-vX.Y.Z.apk` (ou `finances-app-latest.apk` na release `latest`, também disponível em **Actions → build → Artifacts** por 30 dias).
 - **Versionamento automático (SemVer):** a cada geração do APK, o script [`scripts/version-apk.mjs`](./scripts/version-apk.mjs) analisa os commits desde a última tag `v*` usando **Conventional Commits** e sincroniza `package.json`, `package-lock.json`, `app.json` (`expo.version` e `expo.android.versionCode` sempre crescente), cria a tag `vX.Y.Z` e publica a release versionada (com commit `chore(release): vX.Y.Z [skip ci]`):
   - `BREAKING CHANGE:` ou `<tipo>!:` → incrementa **MAJOR** (`X+1.0.0`)
   - `feat:` ou `feat(escopo):` → incrementa **MINOR** (`X.Y+1.0`)

@@ -313,7 +313,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     if (storageBackend === 'supabase' && activeSupabase) {
       const client = activeSupabase;
       const channel = client
-        .channel('financeiro-realtime')
+        .channel('finances-app-realtime')
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'categories' },

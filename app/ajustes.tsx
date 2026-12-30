@@ -96,7 +96,7 @@ export default function AjustesScreen() {
         if (format === 'csv') {
           const content = buildCsvContent(allData.transactions, allMap);
           const result = await exportFile({
-            filename: `financeiro-${suffix}.csv`,
+            filename: `finances-app-${suffix}.csv`,
             content,
             mimeType: 'text/csv',
           });
@@ -114,7 +114,7 @@ export default function AjustesScreen() {
             ...allData,
           });
           const result = await exportFile({
-            filename: `financeiro-${suffix}.json`,
+            filename: `finances-app-${suffix}.json`,
             content,
             mimeType: 'application/json',
           });
@@ -134,7 +134,7 @@ export default function AjustesScreen() {
         if (format === 'csv') {
           const content = buildCsvContent(periodTransactions, categoriesMap);
           const result = await exportFile({
-            filename: `financeiro-${suffix}.csv`,
+            filename: `finances-app-${suffix}.csv`,
             content,
             mimeType: 'text/csv',
           });
@@ -157,7 +157,7 @@ export default function AjustesScreen() {
             fixedExpensePayments: periodPayments,
           });
           const result = await exportFile({
-            filename: `financeiro-${suffix}.json`,
+            filename: `finances-app-${suffix}.json`,
             content,
             mimeType: 'application/json',
           });

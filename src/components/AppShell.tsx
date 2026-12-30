@@ -75,7 +75,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* Sidebar discreta */}
         <View style={styles.sidebar}>
           <View style={styles.brandBlock}>
-            <Text style={styles.brandTitle}>Financeiro</Text>
+            <Text style={styles.brandTitle}>finances-app</Text>
             <Text style={styles.brandSubtitle}>Controle pessoal</Text>
           </View>
 

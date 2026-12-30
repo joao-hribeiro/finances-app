@@ -842,7 +842,7 @@ async function handleApi(req, res, pathname) {
 function serveStatic(res, pathname) {
   if (!fs.existsSync(DIST_DIR)) {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Financeiro Local</title></head>
+    res.end(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>finances-app Local</title></head>
       <body style="font-family:system-ui,sans-serif;background:#FAFAFA;color:#111827;padding:40px;max-width:560px;margin:0 auto;">
         <h2>Build web ainda não gerado</h2>
         <p>Execute <code>npm run serve:local</code> (ou <code>npm run build:web</code>) para gerar a pasta <code>dist/</code> e abrir o aplicativo hospedado localmente.</p>
@@ -907,7 +907,7 @@ const isMainModule =
 if (isMainModule) {
   server.listen(PORT, '0.0.0.0', () => {
     console.log('');
-    console.log('Financeiro — Servidor Local ativo');
+    console.log('finances-app — Servidor Local ativo');
     console.log(`  Computador:  http://localhost:${PORT}`);
     const nets = os.networkInterfaces();
     for (const name of Object.keys(nets)) {

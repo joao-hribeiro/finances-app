@@ -145,14 +145,14 @@ jobs:
           APP_VERSION: ${{ steps.meta.outputs.app_version }}
         run: |
           mkdir -p build-artifacts
-          cp android/app/build/outputs/apk/release/app-release.apk "build-artifacts/financeiro-latest.apk"
-          cp android/app/build/outputs/apk/release/app-release.apk "build-artifacts/financeiro-v${APP_VERSION}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "build-artifacts/finances-app-latest.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "build-artifacts/finances-app-v${APP_VERSION}.apk"
           ls -lh build-artifacts
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: financeiro-android-apk
+          name: finances-app-android-apk
           path: build-artifacts/*.apk
           retention-days: 30
 
@@ -189,16 +189,16 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
         run: |
           SHORT_SHA="${COMMIT_SHA:0:7}"
-          NOTES="Build automático da branch \`main\`.\n\n- Versão: \`${APP_VERSION}\` (versionCode \`${VERSION_CODE}\`, bump \`${BUMP_TYPE}\`)\n- Tag anterior: \`${LATEST_TAG}\`\n- Commit: \`${SHORT_SHA}\`\n\nBaixe \`financeiro-v${APP_VERSION}.apk\` (ou \`financeiro-latest.apk\`) abaixo para instalar direto no Android."
+          NOTES="Build automático da branch \`main\`.\n\n- Versão: \`${APP_VERSION}\` (versionCode \`${VERSION_CODE}\`, bump \`${BUMP_TYPE}\`)\n- Tag anterior: \`${LATEST_TAG}\`\n- Commit: \`${SHORT_SHA}\`\n\nBaixe \`finances-app-v${APP_VERSION}.apk\` (ou \`finances-app-latest.apk\`) abaixo para instalar direto no Android."
           if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
             gh release edit "${TAG_NAME}" \
-              --title "Financeiro ${TAG_NAME}" \
+              --title "finances-app ${TAG_NAME}" \
               --notes "$(printf '%b' "$NOTES")" \
               --latest
             gh release upload "${TAG_NAME}" build-artifacts/*.apk --clobber
           else
             gh release create "${TAG_NAME}" build-artifacts/*.apk \
-              --title "Financeiro ${TAG_NAME}" \
+              --title "finances-app ${TAG_NAME}" \
               --notes "$(printf '%b' "$NOTES")" \
               --latest
           fi
@@ -212,16 +212,16 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
         run: |
           SHORT_SHA="${COMMIT_SHA:0:7}"
-          NOTES="Build automático da branch \`main\`.\n\n- Versão atual: \`${TAG_NAME}\` (versionCode \`${VERSION_CODE}\`)\n- Commit: \`${SHORT_SHA}\`\n\nBaixe \`financeiro-latest.apk\` abaixo para instalar direto no Android."
+          NOTES="Build automático da branch \`main\`.\n\n- Versão atual: \`${TAG_NAME}\` (versionCode \`${VERSION_CODE}\`)\n- Commit: \`${SHORT_SHA}\`\n\nBaixe \`finances-app-latest.apk\` abaixo para instalar direto no Android."
           if gh release view latest >/dev/null 2>&1; then
             gh release edit latest \
-              --title "Financeiro — Último APK (${TAG_NAME})" \
+              --title "finances-app — Último APK (${TAG_NAME})" \
               --notes "$(printf '%b' "$NOTES")" \
               --latest=false
             gh release upload latest build-artifacts/*.apk --clobber
           else
             gh release create latest build-artifacts/*.apk \
-              --title "Financeiro — Último APK (${TAG_NAME})" \
+              --title "finances-app — Último APK (${TAG_NAME})" \
               --notes "$(printf '%b' "$NOTES")" \
               --latest=false
           fi
