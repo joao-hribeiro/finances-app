@@ -244,10 +244,9 @@ export async function listTransactions(apiKey, accountId, { from, to, baseUrl } 
   const resolvedBase = getPluggyBaseUrl(baseUrl);
   const initialParams = new URLSearchParams({
     accountId: String(accountId),
-    pageSize: String(PAGE_SIZE),
   });
-  if (from) initialParams.set('from', from);
-  if (to) initialParams.set('to', to);
+  if (from) initialParams.set('dateFrom', from);
+  if (to) initialParams.set('dateTo', to);
 
   let nextUrl = `${resolvedBase}/v2/transactions?${initialParams.toString()}`;
   const seenUrls = new Set();

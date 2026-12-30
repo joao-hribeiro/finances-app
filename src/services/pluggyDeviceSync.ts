@@ -87,6 +87,27 @@ function maskSecret(value?: string | null): string | null {
   return `••••${str.slice(-4)}`;
 }
 
+function parseItemIds(raw?: string | string[] | null): string[] {
+  if (!raw) return [];
+  const source = Array.isArray(raw) ? raw.join(',') : String(raw);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of source.split(/[\s,;]+/)) {
+    const clean = part.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+function maskItemIds(raw?: string | string[] | null): string | null {
+  const ids = parseItemIds(raw);
+  if (ids.length === 0) return null;
+  if (ids.length === 1) return maskSecret(ids[0]);
+  return `${ids.length} itens (${ids.map((id) => maskSecret(id)).join(', ')})`;
+}
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
@@ -149,20 +170,20 @@ async function updateConfigMeta(patch: Partial<StoredPluggyConfig>): Promise<voi
 function resolveStatus(cfg: StoredPluggyConfig): PluggyStatusResponse {
   const clientId = (cfg.clientId ?? '').trim();
   const clientSecret = (cfg.clientSecret ?? '').trim();
-  const itemId = (cfg.itemId ?? '').trim();
+  const itemIds = parseItemIds(cfg.itemId);
   const geminiApiKey = (cfg.geminiApiKey ?? '').trim();
 
-  const configured = Boolean(clientId && clientSecret && itemId);
+  const configured = Boolean(clientId && clientSecret && itemIds.length > 0);
   return {
     configured,
-    configSource: configured || clientId || clientSecret || itemId ? 'file' : 'none',
+    configSource: configured || clientId || clientSecret || itemIds.length > 0 ? 'file' : 'none',
     hasClientId: Boolean(clientId),
     hasClientSecret: Boolean(clientSecret),
-    hasItemId: Boolean(itemId),
+    hasItemId: itemIds.length > 0,
     hasGeminiKey: Boolean(geminiApiKey),
     clientIdHint: maskSecret(clientId),
     clientSecretHint: maskSecret(clientSecret),
-    itemIdHint: maskSecret(itemId),
+    itemIdHint: maskItemIds(itemIds),
     geminiKeyHint: maskSecret(geminiApiKey),
     geminiModel: (cfg.geminiModel ?? '').trim() || DEFAULT_GEMINI_MODEL,
     autoSyncMinutes: 0,
@@ -554,10 +575,9 @@ async function fetchPluggyTransactions(
 ): Promise<PluggyRawTransaction[]> {
   const params = new URLSearchParams({
     accountId,
-    from,
-    to,
-    pageSize: String(PAGE_SIZE),
   });
+  if (from) params.set('dateFrom', from);
+  if (to) params.set('dateTo', to);
   let nextUrl: string | null = `${PLUGGY_BASE_URL}/v2/transactions?${params.toString()}`;
   const seen = new Set<string>();
   const all: PluggyRawTransaction[] = [];
@@ -613,19 +633,28 @@ export async function testDevicePluggyConnection(): Promise<PluggyTestResult> {
   const cfg = await readStoredConfig();
   const clientId = (cfg.clientId ?? '').trim();
   const clientSecret = (cfg.clientSecret ?? '').trim();
-  const itemId = (cfg.itemId ?? '').trim();
-  if (!clientId || !clientSecret || !itemId) {
+  const itemIds = parseItemIds(cfg.itemId);
+  if (!clientId || !clientSecret || itemIds.length === 0) {
     throw new Error('Preencha Client ID, Client Secret e Item ID antes de testar.');
   }
 
   const apiKey = await authenticateDevice(clientId, clientSecret);
-  const [item, accounts] = await Promise.all([
-    fetchPluggyItem(apiKey, itemId),
-    fetchPluggyAccounts(apiKey, itemId),
-  ]);
+  const items = [];
+  const accountMap = new Map<string, PluggyAccountSummary>();
+  for (const id of itemIds) {
+    const [itemInfo, itemAccounts] = await Promise.all([
+      fetchPluggyItem(apiKey, id),
+      fetchPluggyAccounts(apiKey, id),
+    ]);
+    items.push(itemInfo);
+    for (const acc of itemAccounts) {
+      accountMap.set(acc.id, acc);
+    }
+  }
+  const accounts = Array.from(accountMap.values());
 
   await updateConfigMeta({ accounts, lastError: null });
-  return { ok: true, item, accounts };
+  return { ok: true, item: items[0], accounts };
 }
 
 export async function syncPluggyOnDevice(options?: {
@@ -638,8 +667,8 @@ export async function syncPluggyOnDevice(options?: {
   const cfg = await readStoredConfig();
   const clientId = (cfg.clientId ?? '').trim();
   const clientSecret = (cfg.clientSecret ?? '').trim();
-  const itemId = (cfg.itemId ?? '').trim();
-  if (!clientId || !clientSecret || !itemId) {
+  const itemIds = parseItemIds(cfg.itemId);
+  if (!clientId || !clientSecret || itemIds.length === 0) {
     throw new Error('Configure Client ID, Client Secret e Item ID antes de sincronizar.');
   }
 
@@ -655,7 +684,14 @@ export async function syncPluggyOnDevice(options?: {
 
   try {
     const apiKey = await authenticateDevice(clientId, clientSecret);
-    const accounts = await fetchPluggyAccounts(apiKey, itemId);
+    const accountMap = new Map<string, PluggyAccountSummary>();
+    for (const id of itemIds) {
+      const itemAccounts = await fetchPluggyAccounts(apiKey, id);
+      for (const acc of itemAccounts) {
+        accountMap.set(acc.id, acc);
+      }
+    }
+    const accounts = Array.from(accountMap.values());
     await updateConfigMeta({ accounts });
 
     const selectedSet = new Set(cfg.selectedAccountIds ?? []);

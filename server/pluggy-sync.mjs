@@ -113,6 +113,27 @@ function nonEmpty(val) {
   return val.trim();
 }
 
+function parseItemIds(raw) {
+  if (!raw) return [];
+  const source = Array.isArray(raw) ? raw.join(',') : String(raw);
+  const seen = new Set();
+  const out = [];
+  for (const part of source.split(/[\s,;]+/)) {
+    const clean = part.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+function maskItemIds(raw) {
+  const ids = parseItemIds(raw);
+  if (ids.length === 0) return null;
+  if (ids.length === 1) return maskSecret(ids[0]);
+  return `${ids.length} itens (${ids.map((id) => maskSecret(id)).join(', ')})`;
+}
+
 export function loadPluggyConfig(dataDir) {
   const file = readRawConfigFile(dataDir);
 
@@ -161,14 +182,17 @@ export function loadPluggyConfig(dataDir) {
     nonEmpty(process.env.GEMINI_MODEL) ||
     DEFAULT_GEMINI_MODEL;
 
+  const itemIds = parseItemIds(itemId);
+
   return {
     clientId,
     clientSecret,
-    itemId,
+    itemId: itemIds.join(', '),
+    itemIds,
     geminiApiKey,
     geminiModel,
     configSource,
-    configured: Boolean(clientId && clientSecret && itemId),
+    configured: Boolean(clientId && clientSecret && itemIds.length > 0),
     autoSyncMinutes,
     syncDays,
     ignoreCreditCardPayments:
@@ -250,11 +274,11 @@ export function getSafePluggyStatus(dataDir, runtimeState = {}) {
     configSource: cfg.configSource,
     hasClientId: Boolean(cfg.clientId),
     hasClientSecret: Boolean(cfg.clientSecret),
-    hasItemId: Boolean(cfg.itemId),
+    hasItemId: cfg.itemIds.length > 0,
     hasGeminiKey: Boolean(cfg.geminiApiKey),
     clientIdHint: maskSecret(cfg.clientId),
     clientSecretHint: maskSecret(cfg.clientSecret),
-    itemIdHint: maskSecret(cfg.itemId),
+    itemIdHint: maskItemIds(cfg.itemIds),
     geminiKeyHint: maskSecret(cfg.geminiApiKey),
     geminiModel: cfg.geminiModel,
     autoSyncMinutes: cfg.autoSyncMinutes,
@@ -421,16 +445,25 @@ export async function testPluggyConnection({ dataDir, baseUrl } = {}) {
     baseUrl,
   });
 
-  const [item, accounts] = await Promise.all([
-    getItem(apiKey, cfg.itemId, baseUrl),
-    listAccounts(apiKey, cfg.itemId, baseUrl),
-  ]);
+  const items = [];
+  const accountMap = new Map();
+  for (const id of cfg.itemIds) {
+    const [itemInfo, itemAccounts] = await Promise.all([
+      getItem(apiKey, id, baseUrl),
+      listAccounts(apiKey, id, baseUrl),
+    ]);
+    items.push(itemInfo);
+    for (const acc of itemAccounts) {
+      accountMap.set(acc.id, acc);
+    }
+  }
+  const accounts = [...accountMap.values()];
 
   updateConfigMeta(dataDir, { accounts, lastError: null });
 
   return {
     ok: true,
-    item,
+    item: items[0],
     accounts,
   };
 }
@@ -457,7 +490,14 @@ export async function syncPluggyNow({
       baseUrl,
     });
 
-    const accounts = await listAccounts(apiKey, cfg.itemId, baseUrl);
+    const accountMap = new Map();
+    for (const id of cfg.itemIds) {
+      const itemAccounts = await listAccounts(apiKey, id, baseUrl);
+      for (const acc of itemAccounts) {
+        accountMap.set(acc.id, acc);
+      }
+    }
+    const accounts = [...accountMap.values()];
     updateConfigMeta(dataDir, { accounts });
 
     const selectedSet = new Set(cfg.selectedAccountIds || []);

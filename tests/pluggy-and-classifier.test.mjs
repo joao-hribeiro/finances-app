@@ -74,6 +74,10 @@ describe('Classificador automático (4 camadas)', () => {
   it('limpa títulos ruidosos e prefixos de adquirentes brasileiros', () => {
     assert.equal(cleanTransactionTitle({ description: 'MP*IFOOD' }), 'Ifood');
     assert.equal(cleanTransactionTitle({ description: 'Transferência enviada pelo Pix - DROGA RAIA' }), 'Droga Raia');
+    assert.equal(cleanTransactionTitle({ description: 'Compra no débito|auto Posto Lara LTDA' }), 'Auto Posto Lara LTDA');
+    assert.equal(cleanTransactionTitle({ description: 'Transferência Recebida|ALEXANDRE GUIRAO' }), 'Alexandre Guirao');
+    assert.equal(cleanTransactionTitle({ description: 'Compra no débito via NuPay|IFOOD' }), 'Ifood');
+    assert.equal(cleanTransactionTitle({ description: 'Transferência enviada|59.468.361 NIKOLAS CARNEIRO SILVA' }), 'Nikolas Carneiro Silva');
     assert.equal(
       cleanTransactionTitle({
         merchant: { name: 'Spotify Brasil' },
@@ -269,6 +273,16 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
       }
 
       if (url.pathname === '/v2/transactions') {
+        const forbidden = ['pageSize', 'from', 'to', 'page'].filter((p) => url.searchParams.has(p));
+        if (forbidden.length > 0) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: `Query parameters ${forbidden.map((p) => `'${p}'`).join(', ')} are not accepted by this endpoint`,
+            })
+          );
+          return;
+        }
         const accountId = url.searchParams.get('accountId');
         const after = url.searchParams.get('after');
 

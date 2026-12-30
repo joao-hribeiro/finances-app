@@ -116,15 +116,19 @@ const SHORT_ACRONYMS = new Set([
 ]);
 
 const PAYMENT_PREFIX_PATTERNS = [
-  /^transferencia enviada pelo pix\s*[-–—:]*\s*/i,
-  /^transferencia recebida pelo pix\s*[-–—:]*\s*/i,
-  /^pix enviado\s*[-–—:]*\s*/i,
-  /^pix recebido\s*[-–—:]*\s*/i,
-  /^compra no debito\s*[-–—:]*\s*/i,
-  /^compra no credito\s*[-–—:]*\s*/i,
-  /^compra com cartao\s*[-–—:]*\s*/i,
-  /^pagamento de boleto\s*[-–—:]*\s*/i,
-  /^pagamento efetuado\s*[-–—:]*\s*/i,
+  /^transferencia enviada pelo pix\s*[-–—:|]*\s*/i,
+  /^transferencia recebida pelo pix\s*[-–—:|]*\s*/i,
+  /^reembolso recebido pelo pix\s*[-–—:|]*\s*/i,
+  /^transferencia enviada\s*[-–—:|]+\s*/i,
+  /^transferencia recebida\s*[-–—:|]+\s*/i,
+  /^pix enviado\s*[-–—:|]*\s*/i,
+  /^pix recebido\s*[-–—:|]*\s*/i,
+  /^compra no debito\s*[-–—:|]*\s*/i,
+  /^compra no credito\s*[-–—:|]*\s*/i,
+  /^compra com cartao\s*[-–—:|]*\s*/i,
+  /^via nupay\s*[-–—:|]+\s*/i,
+  /^pagamento de boleto\s*[-–—:|]*\s*/i,
+  /^pagamento efetuado\s*[-–—:|]*\s*/i,
   /^pag\*\s*/i,
   /^mp\*\s*/i,
   /^mercpago\*\s*/i,
@@ -204,7 +208,7 @@ export function cleanTransactionTitle(rawTx: PluggyRawTransaction): string {
   if (!chosen) return 'Lançamento';
 
   let cleaned = chosen;
-  for (let pass = 0; pass < 2; pass += 1) {
+  for (let pass = 0; pass < 3; pass += 1) {
     const before = cleaned;
     const stripped = stripAccents(cleaned);
     for (const pattern of PAYMENT_PREFIX_PATTERNS) {
@@ -218,9 +222,10 @@ export function cleanTransactionTitle(rawTx: PluggyRawTransaction): string {
   }
 
   cleaned = cleaned
-    .replace(/[*]+/g, ' ')
+    .replace(/[*|]+/g, ' ')
     .replace(/\s+/g, ' ')
-    .replace(/^[-–—:\s]+|[-–—:\s]+$/g, '')
+    .replace(/^[-–—:|\s]+|[-–—:|\s]+$/g, '')
+    .replace(/^\d{2}\.\d{3}\.\d{3}\s+/, '')
     .trim();
 
   if (!cleaned) {
@@ -228,6 +233,9 @@ export function cleanTransactionTitle(rawTx: PluggyRawTransaction): string {
   }
 
   cleaned = toReadableTitle(cleaned);
+  if (cleaned && /^[a-zà-ÿ]/.test(cleaned)) {
+    cleaned = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+  }
   if (cleaned.length > 80) {
     cleaned = `${cleaned.slice(0, 77).trimEnd()}...`;
   }

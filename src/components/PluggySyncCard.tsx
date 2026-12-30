@@ -596,12 +596,16 @@ export function PluggySyncCard() {
 
             <View style={styles.fieldGroup}>
               <Text style={styles.fieldLabel}>
-                Item ID {status?.itemIdHint ? `(${status.itemIdHint})` : ''}
+                Item ID(s) {status?.itemIdHint ? `(${status.itemIdHint})` : ''}
               </Text>
               <TextInput
                 value={itemId}
                 onChangeText={setItemId}
-                placeholder={status?.hasItemId ? 'Deixe vazio para manter atual' : 'Cole o Item ID'}
+                placeholder={
+                  status?.hasItemId
+                    ? 'Vazio mantém atual · separe vários por vírgula'
+                    : 'Cole um ou mais Item IDs separados por vírgula'
+                }
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
                 autoCorrect={false}
