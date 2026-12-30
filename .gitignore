@@ -47,3 +47,17 @@ data/
 
 # personal imported spreadsheet seed
 supabase/import-seed.sql
+
+# Python / ML
+ml/.venv/
+ml/**/__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# Dados financeiros pessoais e modelos treinados
+ml/data/
+ml/models/
+*.parquet
+*.pkl
+*.joblib
+
