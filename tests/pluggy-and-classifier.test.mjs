@@ -4,18 +4,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import {
-  addClassifierRule,
-  classifyTransactionsBatch,
-  cleanTransactionTitle,
-  loadClassifierRules,
-} from '../server/classifier.mjs';
 import { clearAuthCache } from '../server/pluggy-client.mjs';
-import {
-  reclassifyUncategorizedTransactions,
-  savePluggyConfig,
-  syncPluggyNow,
-} from '../server/pluggy-sync.mjs';
+import { savePluggyConfig, syncPluggyNow } from '../server/pluggy-sync.mjs';
+import { cleanTransactionTitle } from '../src/shared/pluggy/transform.ts';
 
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -68,16 +59,29 @@ function closeServer(server) {
   return new Promise((resolve) => server.close(resolve));
 }
 
-describe('Classificador automático (4 camadas)', () => {
-  const categories = makeCategories();
-
+describe('Limpeza de títulos (transform Pluggy)', () => {
   it('limpa títulos ruidosos e prefixos de adquirentes brasileiros', () => {
     assert.equal(cleanTransactionTitle({ description: 'MP*IFOOD' }), 'Ifood');
-    assert.equal(cleanTransactionTitle({ description: 'Transferência enviada pelo Pix - DROGA RAIA' }), 'Droga Raia');
-    assert.equal(cleanTransactionTitle({ description: 'Compra no débito|auto Posto Lara LTDA' }), 'Auto Posto Lara LTDA');
-    assert.equal(cleanTransactionTitle({ description: 'Transferência Recebida|ALEXANDRE GUIRAO' }), 'Alexandre Guirao');
-    assert.equal(cleanTransactionTitle({ description: 'Compra no débito via NuPay|IFOOD' }), 'Ifood');
-    assert.equal(cleanTransactionTitle({ description: 'Transferência enviada|59.468.361 NIKOLAS CARNEIRO SILVA' }), 'Nikolas Carneiro Silva');
+    assert.equal(
+      cleanTransactionTitle({ description: 'Transferência enviada pelo Pix - DROGA RAIA' }),
+      'Droga Raia'
+    );
+    assert.equal(
+      cleanTransactionTitle({ description: 'Compra no débito|auto Posto Lara LTDA' }),
+      'Auto Posto Lara LTDA'
+    );
+    assert.equal(
+      cleanTransactionTitle({ description: 'Transferência Recebida|ALEXANDRE GUIRAO' }),
+      'Alexandre Guirao'
+    );
+    assert.equal(
+      cleanTransactionTitle({ description: 'Compra no débito via NuPay|IFOOD' }),
+      'Ifood'
+    );
+    assert.equal(
+      cleanTransactionTitle({ description: 'Transferência enviada|59.468.361 NIKOLAS CARNEIRO SILVA' }),
+      'Nikolas Carneiro Silva'
+    );
     assert.equal(
       cleanTransactionTitle({
         merchant: { name: 'Spotify Brasil' },
@@ -85,130 +89,6 @@ describe('Classificador automático (4 camadas)', () => {
       }),
       'Spotify Brasil'
     );
-  });
-
-  it('classifica regras brasileiras integradas e receitas pelo nome da categoria', async () => {
-    const items = [
-      { key: '1', title: 'MP*IFOOD', rawDescription: 'MP*IFOOD', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 45 },
-      { key: '2', title: 'UBER *TRIP', rawDescription: 'UBER *TRIP', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 18 },
-      { key: '3', title: 'DROGA RAIA', rawDescription: 'DROGA RAIA', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 62 },
-      { key: '4', title: 'SPOTIFY', rawDescription: 'SPOTIFY', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 21.9 },
-      { key: '5', title: 'SHOPEE', rawDescription: 'SHOPEE', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 89 },
-      { key: '6', title: 'CINEMARK', rawDescription: 'CINEMARK', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 42 },
-      { key: '7', title: 'ALUGUEL APTO', rawDescription: 'ALUGUEL APTO', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 1500 },
-      { key: '8', title: 'Pix recebido', rawDescription: 'Transferência recebida pelo Pix - NATALIA SILVA', merchantName: '', payerName: 'NATALIA SILVA', pluggyCategory: '', type: 'income', amount: 500 },
-    ];
-
-    const { results } = await classifyTransactionsBatch({ items, categories });
-
-    assert.equal(results.get('1').categoryName, 'Alimentação');
-    assert.equal(results.get('2').categoryName, 'Transporte');
-    assert.equal(results.get('3').categoryName, 'Saúde');
-    assert.equal(results.get('4').categoryName, 'Assinaturas');
-    assert.equal(results.get('5').categoryName, 'Compras');
-    assert.equal(results.get('6').categoryName, 'Lazer');
-    assert.equal(results.get('7').categoryName, 'Moradia');
-    assert.equal(results.get('8').categoryName, 'Natália');
-  });
-
-  it('usa votação de histórico e prioriza regra aprendida/manual sobre padrão', async () => {
-    const existingTransactions = [
-      { id: 't1', title: 'Padaria do Zé', type: 'expense', category_id: findCatId(categories, 'Lazer', 'expense') },
-      { id: 't2', title: 'Padaria do Zé', type: 'expense', category_id: findCatId(categories, 'Lazer', 'expense') },
-      { id: 't3', title: 'Padaria do Zé', type: 'expense', category_id: findCatId(categories, 'Alimentação', 'expense') },
-    ];
-
-    const rules = [
-      {
-        id: 'r1',
-        pattern: 'uber',
-        matchType: 'contains',
-        type: 'expense',
-        categoryName: 'Lazer',
-        source: 'manual',
-      },
-    ];
-
-    const { results } = await classifyTransactionsBatch({
-      items: [
-        { key: 'h1', title: 'Padaria do Zé', rawDescription: '', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 15 },
-        { key: 'm1', title: 'Uber Trip', rawDescription: '', merchantName: '', payerName: '', pluggyCategory: 'Taxi and ride-hailing', type: 'expense', amount: 22 },
-        { key: 'p1', title: 'Estabelecimento Desconhecido XPTO', rawDescription: '', merchantName: '', payerName: '', pluggyCategory: 'Eating out', type: 'expense', amount: 55 },
-        { key: 'p2', title: 'Mobilidade XYZ', rawDescription: '', merchantName: '', payerName: '', pluggyCategory: 'Taxi and ride-hailing', type: 'expense', amount: 19 },
-      ],
-      categories,
-      existingTransactions,
-      rules,
-    });
-
-    assert.equal(results.get('h1').source, 'history');
-    assert.equal(results.get('h1').categoryName, 'Lazer');
-    assert.equal(results.get('m1').source, 'rule');
-    assert.equal(results.get('m1').categoryName, 'Lazer');
-    assert.equal(results.get('p1').source, 'pluggy');
-    assert.equal(results.get('p1').categoryName, 'Alimentação');
-    assert.equal(results.get('p2').source, 'pluggy');
-    assert.equal(results.get('p2').categoryName, 'Transporte');
-  });
-
-  it('usa fallback Gemini quando configurado, rejeita categoria inválida e trata erro 500', async () => {
-    let shouldFail = false;
-    const mockGemini = http.createServer((req, res) => {
-      let body = '';
-      req.on('data', (c) => (body += c));
-      req.on('end', () => {
-        if (shouldFail) {
-          res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'boom' }));
-          return;
-        }
-        const payload = JSON.stringify([
-          { id: 'ai-ok', category: 'Saúde' },
-          { id: 'ai-invalid', category: 'Categoria Inexistente' },
-        ]);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            candidates: [{ content: { parts: [{ text: payload }] } }],
-          })
-        );
-      });
-    });
-
-    const geminiUrl = await listenServer(mockGemini);
-    try {
-      const okOut = await classifyTransactionsBatch({
-        items: [
-          { key: 'ai-ok', title: 'Estabelecimento Alfa XYZ', rawDescription: '', merchantName: 'Estabelecimento Alfa XYZ', payerName: '', pluggyCategory: '', type: 'expense', amount: 200 },
-          { key: 'ai-invalid', title: 'Loja Misteriosa 123', rawDescription: '', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 30 },
-        ],
-        categories,
-        geminiConfig: { apiKey: 'test-key', model: 'gemini-2.5-flash' },
-        geminiBaseUrl: geminiUrl,
-      });
-
-      assert.equal(okOut.results.get('ai-ok').source, 'ai');
-      assert.equal(okOut.results.get('ai-ok').categoryName, 'Saúde');
-      assert.equal(okOut.learnedAiRules.length, 1);
-      assert.equal(okOut.results.get('ai-invalid').source, 'fallback');
-      assert.equal(okOut.results.get('ai-invalid').categoryName, 'Outros');
-
-      shouldFail = true;
-      const errOut = await classifyTransactionsBatch({
-        items: [
-          { key: 'ai-err', title: 'Outro Nome Misterioso', rawDescription: '', merchantName: '', payerName: '', pluggyCategory: '', type: 'expense', amount: 40 },
-        ],
-        categories,
-        geminiConfig: { apiKey: 'test-key', model: 'gemini-2.5-flash' },
-        geminiBaseUrl: geminiUrl,
-      });
-
-      assert.equal(errOut.results.get('ai-err').source, 'fallback');
-      assert.equal(errOut.results.get('ai-err').categoryName, 'Outros');
-      assert.ok(errOut.warnings.length > 0);
-    } finally {
-      await closeServer(mockGemini);
-    }
   });
 });
 
@@ -390,7 +270,7 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('sincroniza conta e cartão com paginação cursor, filtros, parcelas e idempotência', async () => {
+  it('sincroniza conta e cartão com paginação cursor, filtros, parcelas, idempotência e categoria padrão Outros', async () => {
     savePluggyConfig(tempDir, {
       clientId: 'cid-ok',
       clientSecret: 'csec-ok',
@@ -412,19 +292,24 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
     assert.equal(first.imported, 4);
     assert.equal(first.skippedFiltered, 2);
     assert.equal(first.skippedDuplicates, 0);
+    assert.equal(first.classifiedBy.fallback, 4);
     assert.equal(db.transactions.length, 4);
+
+    const outrosExpenseId = findCatId(db.categories, 'Outros', 'expense');
+    const outrosIncomeId = findCatId(db.categories, 'Outros', 'income');
 
     const uber = db.transactions.find((t) => t.external_id === 'pluggy:tx-bank-1');
     assert.ok(uber);
     assert.equal(uber.type, 'expense');
     assert.equal(uber.amount, 24.5);
-    assert.equal(uber.category_id, findCatId(db.categories, 'Transporte', 'expense'));
+    assert.equal(uber.category_id, outrosExpenseId);
+    assert.equal(uber.classification_source, 'fallback');
 
     const natalia = db.transactions.find((t) => t.external_id === 'pluggy:tx-bank-2');
     assert.ok(natalia);
     assert.equal(natalia.type, 'income');
     assert.equal(natalia.amount, 500);
-    assert.equal(natalia.category_id, findCatId(db.categories, 'Natália', 'income'));
+    assert.equal(natalia.category_id, outrosIncomeId);
 
     const kabum = db.transactions.find((t) => t.external_id === 'pluggy:tx-card-1');
     assert.ok(kabum);
@@ -434,12 +319,12 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
     assert.equal(kabum.installment_number, 2);
     assert.equal(kabum.installment_total, 6);
     assert.match(kabum.installment_group_id, /^[0-9a-f-]{36}$/);
-    assert.equal(kabum.category_id, findCatId(db.categories, 'Compras', 'expense'));
+    assert.equal(kabum.category_id, outrosExpenseId);
 
     const xpto = db.transactions.find((t) => t.external_id === 'pluggy:tx-card-2');
     assert.ok(xpto);
-    assert.equal(xpto.classification_source, 'pluggy');
-    assert.equal(xpto.category_id, findCatId(db.categories, 'Alimentação', 'expense'));
+    assert.equal(xpto.category_id, outrosExpenseId);
+    assert.equal(xpto.notes, 'Nubank · Cartão · Revisar categoria');
 
     // 2ª sincronização deve ser 100% idempotente
     const second = await syncPluggyNow({ db, dataDir: tempDir, baseUrl: pluggyBaseUrl });
@@ -474,7 +359,6 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
         const accountId = url.searchParams.get('accountId');
         const byAccount = {
           'acc-nubank': [
-            // Par Pix mesmo dia entre contas (deve filtrar ambos)
             {
               id: 'tr-pix-out',
               date: '2026-12-10T10:00:00.000Z',
@@ -483,7 +367,6 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
               type: 'DEBIT',
               status: 'POSTED',
             },
-            // Par TED com diferença de 1 dia (deve filtrar ambos)
             {
               id: 'tr-ted-out',
               date: '2026-12-11T18:00:00.000Z',
@@ -492,7 +375,6 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
               type: 'DEBIT',
               status: 'POSTED',
             },
-            // Mesmo CPF sem par na mesma sincronização (deve filtrar)
             {
               id: 'tr-same-cpf',
               date: '2026-12-12T09:00:00.000Z',
@@ -505,7 +387,6 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
               type: 'DEBIT',
               status: 'POSTED',
             },
-            // Categoria Pluggy de transferência mesma titularidade (deve filtrar)
             {
               id: 'tr-cat',
               date: '2026-12-13T09:00:00.000Z',
@@ -515,7 +396,6 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
               type: 'DEBIT',
               status: 'POSTED',
             },
-            // Coincidência NÃO transferência: compra no débito na padaria (deve manter)
             {
               id: 'keep-padaria',
               date: '2026-12-14T08:00:00.000Z',
@@ -524,7 +404,6 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
               type: 'DEBIT',
               status: 'POSTED',
             },
-            // Despesa que bate com estorno no cartão (não deve parear com CREDIT card)
             {
               id: 'keep-bank-vs-card',
               date: '2026-12-15T10:00:00.000Z',
@@ -551,7 +430,6 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
               type: 'CREDIT',
               status: 'POSTED',
             },
-            // Coincidência de valor/data com a padaria, mas padaria não é transferência (deve manter)
             {
               id: 'keep-reembolso',
               date: '2026-12-14T12:00:00.000Z',
@@ -605,7 +483,6 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
         'pluggy:keep-reembolso',
       ]);
 
-      // Quando desativado, nada deve ser filtrado como transferência interna
       savePluggyConfig(transferTempDir, { ignoreInternalTransfers: false });
       const dbOff = { categories: makeCategories(), transactions: [], fixedExpenses: [], fixedExpensePayments: [] };
       const resOff = await syncPluggyNow({ db: dbOff, dataDir: transferTempDir, baseUrl: url });
@@ -618,7 +495,7 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
   });
 });
 
-describe('API do servidor local (segurança, aprendizado automático e reclassificação)', () => {
+describe('API do servidor local (segurança e categorias)', () => {
   let tempDir;
   let serverUrl;
   let localServer;
@@ -639,7 +516,7 @@ describe('API do servidor local (segurança, aprendizado automático e reclassif
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('nunca expõe clientSecret nem geminiApiKey em GET /api/pluggy/status', async () => {
+  it('nunca expõe clientSecret em GET /api/pluggy/status', async () => {
     const putRes = await fetch(`${serverUrl}/api/pluggy/config`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -647,97 +524,21 @@ describe('API do servidor local (segurança, aprendizado automático e reclassif
         clientId: 'client-id-super-1234',
         clientSecret: 'super-secret-value-9876',
         itemId: 'item-id-5555',
-        geminiApiKey: 'AIzaSySecretKey-4321',
       }),
     });
     assert.equal(putRes.status, 200);
     const rawPut = await putRes.text();
     assert.ok(!rawPut.includes('super-secret-value-9876'));
-    assert.ok(!rawPut.includes('AIzaSySecretKey-4321'));
 
     const statusRes = await fetch(`${serverUrl}/api/pluggy/status`);
     assert.equal(statusRes.status, 200);
     const rawStatus = await statusRes.text();
     assert.ok(!rawStatus.includes('super-secret-value-9876'));
-    assert.ok(!rawStatus.includes('AIzaSySecretKey-4321'));
 
     const status = JSON.parse(rawStatus);
     assert.equal(status.configured, true);
     assert.equal(status.hasClientSecret, true);
     assert.equal(status.clientSecretHint, '••••9876');
-    assert.equal(status.hasGeminiKey, true);
-    assert.equal(status.geminiKeyHint, '••••4321');
-  });
-
-  it('aprende regra ao alterar categoria via PATCH e reclassifica Outros', async () => {
-    const state = await (await fetch(`${serverUrl}/api/state`)).json();
-    const catOutros = state.categories.find((c) => c.type === 'expense' && c.name === 'Outros');
-    const catSaude = state.categories.find((c) => c.type === 'expense' && c.name === 'Saúde');
-
-    const createRes = await fetch(`${serverUrl}/api/transactions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title: 'Laboratório Nova Vida',
-        amount: 120,
-        type: 'expense',
-        category_id: catOutros.id,
-        date: '2026-12-15',
-        notes: 'Nubank · Cartão · Revisar categoria',
-        source: 'pluggy',
-        classification_source: 'fallback',
-      }),
-    });
-    assert.equal(createRes.status, 201);
-    const tx = await createRes.json();
-
-    const patchRes = await fetch(`${serverUrl}/api/transactions/${tx.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ category_id: catSaude.id }),
-    });
-    assert.equal(patchRes.status, 200);
-
-    const rules = loadClassifierRules(tempDir);
-    const learned = rules.find((r) => r.pattern === 'laboratorio nova vida');
-    assert.ok(learned);
-    assert.equal(learned.source, 'learned');
-    assert.equal(learned.categoryName, 'Saúde');
-
-    // Adiciona outro item em "Outros" e testa /api/classifier/reclassify
-    addClassifierRule(tempDir, {
-      pattern: 'cantina da maria',
-      type: 'expense',
-      categoryName: 'Alimentação',
-      source: 'manual',
-    });
-
-    await fetch(`${serverUrl}/api/transactions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title: 'Cantina da Maria',
-        amount: 22,
-        type: 'expense',
-        category_id: catOutros.id,
-        date: '2026-12-16',
-        notes: 'Nubank · Conta · Revisar categoria',
-      }),
-    });
-
-    const reclassifyRes = await fetch(`${serverUrl}/api/classifier/reclassify`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    });
-    assert.equal(reclassifyRes.status, 200);
-    const reclassifyData = await reclassifyRes.json();
-    assert.equal(reclassifyData.updatedCount, 1);
-
-    const afterState = await (await fetch(`${serverUrl}/api/state`)).json();
-    const cantina = afterState.transactions.find((t) => t.title === 'Cantina da Maria');
-    assert.ok(cantina);
-    assert.equal(cantina.notes, 'Nubank · Conta · Auto (Regras)');
   });
 
   it('persiste e atualiza color em POST /api/categories e PATCH /api/categories/:id', async () => {
@@ -769,28 +570,6 @@ describe('API do servidor local (segurança, aprendizado automático e reclassif
     const found = state.categories.find((c) => c.id === created.id);
     assert.ok(found);
     assert.equal(found.color, '#E11D48');
-  });
-
-  it('reclassifyUncategorizedTransactions funciona também direto no módulo', async () => {
-    const categories = makeCategories();
-    const catOutros = findCatId(categories, 'Outros', 'expense');
-    const localDb = {
-      categories,
-      transactions: [
-        {
-          id: 'tx-rec-1',
-          title: 'Drogasil',
-          amount: 40,
-          type: 'expense',
-          category_id: catOutros,
-          date: '2026-12-10',
-          notes: 'Nubank · Cartão · Revisar categoria',
-        },
-      ],
-    };
-    const res = await reclassifyUncategorizedTransactions({ db: localDb, dataDir: tempDir });
-    assert.equal(res.updatedCount, 1);
-    assert.equal(localDb.transactions[0].category_id, findCatId(categories, 'Saúde', 'expense'));
   });
 });
 

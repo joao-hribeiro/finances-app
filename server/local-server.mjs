@@ -4,17 +4,10 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  addClassifierRule,
-  deleteClassifierRule,
-  learnRuleFromCorrection,
-  loadClassifierRules,
-} from './classifier.mjs';
 import { loadDotEnv } from './env.mjs';
 import {
   getSafePluggyStatus,
   loadPluggyConfig,
-  reclassifyUncategorizedTransactions,
   savePluggyConfig,
   syncPluggyNow,
   testPluggyConnection,
@@ -493,36 +486,6 @@ async function handleApi(req, res, pathname) {
       }
     }
 
-    // Classifier rules & reclassification routes
-    if (pathname === '/api/classifier/rules' && req.method === 'GET') {
-      return sendJson(res, 200, { rules: loadClassifierRules(DATA_DIR) });
-    }
-
-    if (pathname === '/api/classifier/rules' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      const created = addClassifierRule(DATA_DIR, body);
-      return sendJson(res, 201, created);
-    }
-
-    const ruleMatch = pathname.match(/^\/api\/classifier\/rules\/([^/]+)$/);
-    if (ruleMatch && req.method === 'DELETE') {
-      const id = decodeURIComponent(ruleMatch[1]);
-      const removed = deleteClassifierRule(DATA_DIR, id);
-      if (!removed) return sendError(res, 404, 'Regra não encontrada.');
-      return sendJson(res, 200, { ok: true });
-    }
-
-    if (pathname === '/api/classifier/reclassify' && req.method === 'POST') {
-      const result = await reclassifyUncategorizedTransactions({
-        db,
-        dataDir: DATA_DIR,
-      });
-      if (result.updatedCount > 0) {
-        await saveDbAndBroadcast();
-      }
-      return sendJson(res, 200, result);
-    }
-
     // SSE real-time updates
     if (pathname === '/api/events' && req.method === 'GET') {
       setCorsHeaders(res);
@@ -743,20 +706,6 @@ async function handleApi(req, res, pathname) {
             : current.classification_source,
       };
       db.transactions[idx] = updated;
-      if (body.category_id !== undefined && updated.category_id !== current.category_id) {
-        try {
-          const newCat = db.categories.find((c) => c.id === updated.category_id);
-          if (newCat) {
-            learnRuleFromCorrection(DATA_DIR, {
-              title: updated.title,
-              type: updated.type,
-              categoryName: newCat.name,
-            });
-          }
-        } catch {
-          // aprendizado de regra não deve bloquear a edição do lançamento
-        }
-      }
       await saveDbAndBroadcast();
       return sendJson(res, 200, updated);
     }

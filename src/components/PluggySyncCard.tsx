@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -17,29 +17,19 @@ import {
   Eye,
   EyeOff,
   Landmark,
-  Plus,
   RefreshCw,
   Settings2,
-  SlidersHorizontal,
-  Trash2,
-  Wand2,
 } from 'lucide-react-native';
 import { useFinance } from '@/hooks/useFinance';
 import {
-  createClassifierRule,
-  deleteClassifierRule,
-  fetchClassifierRules,
   fetchPluggyStatus,
   getPluggySyncMode,
-  reclassifyOthers,
   savePluggyConfig,
   testPluggyConnection,
   triggerPluggySync,
 } from '@/services/pluggyService';
 import { colors, radii, tabularNumsStyle, webNoOutline } from '@/theme/tokens';
-import type { TransactionType } from '@/types/finance';
 import type {
-  ClassifierRule,
   PluggyAccountSummary,
   PluggyStatusResponse,
 } from '@/types/pluggy';
@@ -55,24 +45,16 @@ function formatDateTimePt(iso: string | null): string {
   return `${dd}/${mm} às ${hh}:${mi}`;
 }
 
-function sourceBadgeLabel(source: ClassifierRule['source']): string {
-  if (source === 'learned') return 'Aprendida';
-  if (source === 'ai') return 'IA';
-  return 'Manual';
-}
-
 export function PluggySyncCard() {
-  const { storageBackend, storageReady, categories, refreshAll } = useFinance();
+  const { storageBackend, storageReady, refreshAll } = useFinance();
   const syncMode = storageReady ? getPluggySyncMode() : 'unsupported-web';
   const isOnDevice = syncMode === 'on-device';
 
   const [status, setStatus] = useState<PluggyStatusResponse | null>(null);
-  const [rules, setRules] = useState<ClassifierRule[]>([]);
   const [loadingStatus, setLoadingStatus] = useState(false);
 
   const [configOpen, setConfigOpen] = useState(false);
   const autoOpenedOnceRef = useRef(false);
-  const [rulesOpen, setRulesOpen] = useState(false);
 
   // Config form fields
   const [clientId, setClientId] = useState('');
@@ -81,43 +63,19 @@ export function PluggySyncCard() {
   const [itemId, setItemId] = useState('');
   const [syncDays, setSyncDays] = useState('90');
   const [autoSyncMinutes, setAutoSyncMinutes] = useState('360');
-  const [geminiApiKey, setGeminiApiKey] = useState('');
-  const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [ignoreBillPayments, setIgnoreBillPayments] = useState(true);
   const [ignoreInternalTransfers, setIgnoreInternalTransfers] = useState(true);
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
-
-  // Rule form fields
-  const [rulePattern, setRulePattern] = useState('');
-  const [ruleType, setRuleType] = useState<TransactionType>('expense');
-  const [ruleCategoryName, setRuleCategoryName] = useState('');
 
   // Busy & feedback states
   const [savingConfig, setSavingConfig] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
   const [savingAndTesting, setSavingAndTesting] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [reclassifying, setReclassifying] = useState(false);
-  const [savingRule, setSavingRule] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
-
-  const activeCategoriesForRule = useMemo(() => {
-    return categories.filter(
-      (c) => c.type === ruleType && !c.is_archived && c.name.trim().toLowerCase() !== 'outros'
-    );
-  }, [categories, ruleType]);
-
-  useEffect(() => {
-    if (
-      activeCategoriesForRule.length > 0 &&
-      !activeCategoriesForRule.some((c) => c.name === ruleCategoryName)
-    ) {
-      setRuleCategoryName(activeCategoriesForRule[0].name);
-    }
-  }, [activeCategoriesForRule, ruleCategoryName]);
 
   const hydrateFromStatus = useCallback((st: PluggyStatusResponse) => {
     setStatus(st);
@@ -139,12 +97,8 @@ export function PluggySyncCard() {
     if (!storageReady || syncMode === 'unsupported-web') return;
     setLoadingStatus(true);
     try {
-      const [st, ruleList] = await Promise.all([
-        fetchPluggyStatus(),
-        fetchClassifierRules(),
-      ]);
+      const st = await fetchPluggyStatus();
       hydrateFromStatus(st);
-      setRules(ruleList);
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -175,7 +129,6 @@ export function PluggySyncCard() {
     if (clientId.trim()) patch.clientId = clientId.trim();
     if (clientSecret.trim()) patch.clientSecret = clientSecret.trim();
     if (itemId.trim()) patch.itemId = itemId.trim();
-    if (geminiApiKey.trim()) patch.geminiApiKey = geminiApiKey.trim();
     return patch;
   };
 
@@ -183,7 +136,6 @@ export function PluggySyncCard() {
     setClientId('');
     setClientSecret('');
     setItemId('');
-    setGeminiApiKey('');
   };
 
   const handleSaveConfig = async () => {
@@ -272,7 +224,7 @@ export function PluggySyncCard() {
       const warningSuffix = res.warnings.length > 0 ? ` (${res.warnings[0]})` : '';
       setFeedback({
         type: 'success',
-        text: `${res.imported} novas · ${res.skippedDuplicates} duplicadas · ${res.skippedFiltered} filtradas. Revisar: ${res.classifiedBy.fallback}.${warningSuffix}`,
+        text: `${res.imported} novas · ${res.skippedDuplicates} duplicadas · ${res.skippedFiltered} filtradas.${warningSuffix}`,
       });
     } catch (err) {
       await loadData();
@@ -282,75 +234,6 @@ export function PluggySyncCard() {
       });
     } finally {
       setSyncing(false);
-    }
-  };
-
-  const handleReclassify = async () => {
-    setReclassifying(true);
-    setFeedback(null);
-    try {
-      const res = await reclassifyOthers();
-      await refreshAll({ silent: true });
-      setFeedback({
-        type: 'success',
-        text:
-          res.totalChecked === 0
-            ? 'Não há lançamentos em "Outros" para reclassificar.'
-            : `${res.updatedCount} de ${res.totalChecked} lançamentos reclassificados automaticamente.`,
-      });
-    } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao reclassificar lançamentos.',
-      });
-    } finally {
-      setReclassifying(false);
-    }
-  };
-
-  const handleAddRule = async () => {
-    if (!rulePattern.trim() || !ruleCategoryName) {
-      setFeedback({
-        type: 'error',
-        text: 'Informe uma palavra-chave e escolha uma categoria.',
-      });
-      return;
-    }
-    setSavingRule(true);
-    setFeedback(null);
-    try {
-      await createClassifierRule({
-        pattern: rulePattern.trim(),
-        type: ruleType,
-        categoryName: ruleCategoryName,
-      });
-      setRulePattern('');
-      const nextRules = await fetchClassifierRules();
-      setRules(nextRules);
-      setFeedback({
-        type: 'success',
-        text: 'Regra de classificação adicionada.',
-      });
-    } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao salvar regra.',
-      });
-    } finally {
-      setSavingRule(false);
-    }
-  };
-
-  const handleDeleteRule = async (id: string) => {
-    setFeedback(null);
-    try {
-      await deleteClassifierRule(id);
-      setRules((prev) => prev.filter((r) => r.id !== id));
-    } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao remover regra.',
-      });
     }
   };
 
@@ -377,8 +260,7 @@ export function PluggySyncCard() {
         </Text>
         <View style={styles.hintBox}>
           <Text style={styles.hintText}>
-            Execute <Text style={styles.codeText}>npm run serve:local</Text> (ou{' '}
-            <Text style={styles.codeText}>npm run sync:nubank</Text>) para ativar aqui.
+            Execute <Text style={styles.codeText}>npm run serve:local</Text> para ativar aqui.
           </Text>
         </View>
       </View>
@@ -419,8 +301,8 @@ export function PluggySyncCard() {
       </View>
 
       <Text style={styles.cardDescription}>
-        Conecta Nubank e outros bancos via Open Finance (gratuito p/ uso pessoal) e classifica
-        os lançamentos em 4 camadas automáticas.
+        Conecta Nubank e outros bancos via Open Finance (gratuito p/ uso pessoal) e importa os
+        lançamentos em &quot;Outros&quot; para revisão.
       </Text>
 
       <View style={styles.statusRow}>
@@ -445,12 +327,6 @@ export function PluggySyncCard() {
             </Text>
           </View>
         )}
-        <View style={styles.infoRow}>
-          <Text style={styles.infoLabel}>IA gratuita (Gemini)</Text>
-          <Text style={styles.infoValue}>
-            {status?.hasGeminiKey ? 'Ativa (fallback)' : 'Desativada (opcional)'}
-          </Text>
-        </View>
       </View>
 
       {status?.lastError && (
@@ -475,25 +351,6 @@ export function PluggySyncCard() {
             <>
               <RefreshCw size={15} color="#FFFFFF" strokeWidth={1.9} />
               <Text style={styles.primaryBtnText}>Sincronizar contas agora</Text>
-            </>
-          )}
-        </Pressable>
-
-        <Pressable
-          disabled={reclassifying}
-          onPress={() => void handleReclassify()}
-          style={({ pressed }) => [
-            styles.secondaryBtn,
-            pressed && styles.pressedMuted,
-            reclassifying && styles.disabled,
-          ]}
-        >
-          {reclassifying ? (
-            <ActivityIndicator size="small" color={colors.textPrimary} />
-          ) : (
-            <>
-              <Wand2 size={15} color={colors.textPrimary} strokeWidth={1.75} />
-              <Text style={styles.secondaryBtnText}>Reclassificar &quot;Outros&quot;</Text>
             </>
           )}
         </Pressable>
@@ -667,41 +524,6 @@ export function PluggySyncCard() {
               />
             </View>
 
-            <View style={styles.fieldGroup}>
-              <Text style={styles.fieldLabel}>
-                Gemini API Key (opcional){' '}
-                {status?.geminiKeyHint ? `(${status.geminiKeyHint})` : ''}
-              </Text>
-              <View style={styles.secretRow}>
-                <TextInput
-                  value={geminiApiKey}
-                  onChangeText={setGeminiApiKey}
-                  placeholder={
-                    status?.hasGeminiKey
-                      ? 'Deixe vazio para manter atual'
-                      : 'Chave gratuita do Google AI Studio'
-                  }
-                  placeholderTextColor={colors.textMuted}
-                  secureTextEntry={!showGeminiKey}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={[styles.secretInput, webNoOutline]}
-                />
-                <Pressable
-                  accessibilityLabel={showGeminiKey ? 'Ocultar Gemini API Key' : 'Mostrar Gemini API Key'}
-                  onPress={() => setShowGeminiKey((v) => !v)}
-                  hitSlop={6}
-                  style={styles.eyeBtn}
-                >
-                  {showGeminiKey ? (
-                    <EyeOff size={16} color={colors.textSecondary} />
-                  ) : (
-                    <Eye size={16} color={colors.textSecondary} />
-                  )}
-                </Pressable>
-              </View>
-            </View>
-
             {status?.accounts && status.accounts.length > 0 && (
               <View style={styles.fieldGroup}>
                 <Text style={styles.fieldLabel}>
@@ -788,144 +610,6 @@ export function PluggySyncCard() {
                 </Pressable>
               </View>
             </View>
-          </View>
-        )}
-      </View>
-
-      {/* Accordion: Regras de classificação automática */}
-      <View style={styles.accordionBlock}>
-        <Pressable
-          onPress={() => setRulesOpen((v) => !v)}
-          style={({ pressed }) => [styles.accordionHeader, pressed && styles.pressedMuted]}
-        >
-          <View style={styles.accordionTitleRow}>
-            <SlidersHorizontal size={15} color={colors.textSecondary} strokeWidth={1.75} />
-            <Text style={styles.accordionTitle}>
-              Regras de classificação ({rules.length})
-            </Text>
-          </View>
-          {rulesOpen ? (
-            <ChevronUp size={16} color={colors.textSecondary} />
-          ) : (
-            <ChevronDown size={16} color={colors.textSecondary} />
-          )}
-        </Pressable>
-
-        {rulesOpen && (
-          <View style={styles.accordionBody}>
-            <Text style={styles.cardDescription}>
-              Ao editar a categoria de qualquer lançamento no Extrato, uma regra é aprendida
-              automaticamente aqui.
-            </Text>
-
-            <View style={styles.segmented}>
-              <Pressable
-                onPress={() => setRuleType('expense')}
-                style={[styles.segItem, ruleType === 'expense' && styles.segItemActive]}
-              >
-                <Text
-                  style={[styles.segLabel, ruleType === 'expense' && styles.segLabelActive]}
-                >
-                  Despesa
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setRuleType('income')}
-                style={[styles.segItem, ruleType === 'income' && styles.segItemActive]}
-              >
-                <Text
-                  style={[styles.segLabel, ruleType === 'income' && styles.segLabelActive]}
-                >
-                  Receita
-                </Text>
-              </Pressable>
-            </View>
-
-            <TextInput
-              value={rulePattern}
-              onChangeText={setRulePattern}
-              placeholder="Palavra-chave (ex: ifood, smart fit, natalia)"
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="none"
-              style={[styles.input, webNoOutline]}
-            />
-
-            <View style={styles.chipsWrap}>
-              {activeCategoriesForRule.map((cat) => {
-                const selected = cat.name === ruleCategoryName;
-                return (
-                  <Pressable
-                    key={cat.id}
-                    onPress={() => setRuleCategoryName(cat.name)}
-                    style={[styles.catChip, selected && styles.catChipActive]}
-                  >
-                    <Text
-                      style={[styles.catChipText, selected && styles.catChipTextActive]}
-                    >
-                      {cat.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <Pressable
-              disabled={savingRule}
-              onPress={() => void handleAddRule()}
-              style={({ pressed }) => [
-                styles.secondaryBtn,
-                pressed && styles.pressedMuted,
-                savingRule && styles.disabled,
-              ]}
-            >
-              {savingRule ? (
-                <ActivityIndicator size="small" color={colors.textPrimary} />
-              ) : (
-                <>
-                  <Plus size={14} color={colors.textPrimary} strokeWidth={2} />
-                  <Text style={styles.secondaryBtnText}>Adicionar regra</Text>
-                </>
-              )}
-            </Pressable>
-
-            {rules.length === 0 ? (
-              <Text style={styles.emptyRulesText}>
-                Nenhuma regra personalizada ainda. O dicionário brasileiro padrão já está ativo.
-              </Text>
-            ) : (
-              <View style={styles.rulesList}>
-                {rules.map((rule, idx) => (
-                  <View
-                    key={rule.id}
-                    style={[styles.ruleRow, idx > 0 && styles.ruleRowBorder]}
-                  >
-                    <View style={styles.ruleBody}>
-                      <Text style={styles.rulePattern} numberOfLines={1}>
-                        {rule.pattern}
-                      </Text>
-                      <View style={styles.ruleMetaRow}>
-                        <Text style={styles.ruleCatText}>
-                          → {rule.categoryName} ({rule.type === 'income' ? 'Receita' : 'Despesa'})
-                        </Text>
-                        <View style={styles.ruleBadge}>
-                          <Text style={styles.ruleBadgeText}>
-                            {sourceBadgeLabel(rule.source)}
-                          </Text>
-                        </View>
-                      </View>
-                    </View>
-                    <Pressable
-                      accessibilityLabel={`Remover regra ${rule.pattern}`}
-                      hitSlop={6}
-                      onPress={() => void handleDeleteRule(rule.id)}
-                      style={({ pressed }) => [styles.iconBtn, pressed && styles.pressedMuted]}
-                    >
-                      <Trash2 size={14} color={colors.textSecondary} strokeWidth={1.75} />
-                    </Pressable>
-                  </View>
-                ))}
-              </View>
-            )}
           </View>
         )}
       </View>

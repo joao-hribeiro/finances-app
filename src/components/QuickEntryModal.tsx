@@ -19,7 +19,6 @@ import {
   updateInstallmentSeries,
   updateTransaction,
 } from '@/services/financeService';
-import { learnDeviceRuleFromCorrection } from '@/services/pluggyDeviceSync';
 import { colors, radii, tabularNumsStyle, webNoOutline } from '@/theme/tokens';
 import type { EntryMode, InstallmentAmountMode } from '@/types/finance';
 import {
@@ -235,24 +234,6 @@ export function QuickEntryModal() {
             date: isoDate,
             notes: notes.trim() || null,
           });
-        }
-        if (
-          categoryId !== editingTransaction.category_id &&
-          storageBackend !== 'local-server' &&
-          Platform.OS !== 'web'
-        ) {
-          try {
-            const newCat = categories.find((c) => c.id === categoryId);
-            if (newCat) {
-              await learnDeviceRuleFromCorrection({
-                title: cleanTitle,
-                type: editingTransaction.type,
-                categoryName: newCat.name,
-              });
-            }
-          } catch {
-            // aprendizado de regra não bloqueia edição
-          }
         }
       } else if (mode === 'installment') {
         const plan = buildInstallmentPlan({

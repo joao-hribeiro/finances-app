@@ -1,5 +1,3 @@
-import type { TransactionType } from './finance';
-
 export interface PluggyAccountSummary {
   id: string;
   type: string;
@@ -43,12 +41,9 @@ export interface PluggyStatusResponse {
   hasClientId: boolean;
   hasClientSecret: boolean;
   hasItemId: boolean;
-  hasGeminiKey: boolean;
   clientIdHint: string | null;
   clientSecretHint: string | null;
   itemIdHint: string | null;
-  geminiKeyHint: string | null;
-  geminiModel: string;
   autoSyncMinutes: number;
   syncDays: number;
   ignoreCreditCardPayments: boolean;
@@ -66,9 +61,6 @@ export interface PluggyConfigPatch {
   clientSecret?: string;
   clearClientSecret?: boolean;
   itemId?: string;
-  geminiApiKey?: string;
-  clearGeminiApiKey?: boolean;
-  geminiModel?: string;
   autoSyncMinutes?: number;
   syncDays?: number;
   ignoreCreditCardPayments?: boolean;
@@ -86,26 +78,4 @@ export interface PluggyTestResult {
     lastUpdatedAt: string | null;
   };
   accounts: PluggyAccountSummary[];
-}
-
-export type ClassifierRuleMatchType = 'contains' | 'exact' | 'regex';
-export type ClassifierRuleSource = 'manual' | 'learned' | 'ai';
-
-export interface ClassifierRule {
-  id: string;
-  pattern: string;
-  matchType: ClassifierRuleMatchType;
-  type: TransactionType;
-  categoryName: string;
-  source: ClassifierRuleSource;
-  createdAt: string;
-  updatedAt?: string;
-}
-
-export interface ReclassifyResult {
-  ok: boolean;
-  updatedCount: number;
-  totalChecked: number;
-  classifiedBy: PluggySyncBreakdown;
-  warnings: string[];
 }

@@ -1,21 +1,13 @@
 import { Platform } from 'react-native';
 import { getActiveBackend, getLocalApiBaseUrl } from '@/lib/storageMode';
-import type { TransactionType } from '@/types/finance';
 import type {
-  ClassifierRule,
-  ClassifierRuleMatchType,
   PluggyConfigPatch,
   PluggyStatusResponse,
   PluggySyncResult,
   PluggyTestResult,
-  ReclassifyResult,
 } from '@/types/pluggy';
 import {
-  createDeviceClassifierRule,
-  deleteDeviceClassifierRule,
-  fetchDeviceClassifierRules,
   getDevicePluggyStatus,
-  reclassifyOthersOnDevice,
   saveDevicePluggyConfig,
   syncPluggyOnDevice,
   testDevicePluggyConnection,
@@ -106,62 +98,5 @@ export async function triggerPluggySync(options?: { days?: number }): Promise<Pl
   return apiRequest<PluggySyncResult>('/api/pluggy/sync', {
     method: 'POST',
     body: JSON.stringify(options ?? {}),
-  });
-}
-
-export async function fetchClassifierRules(): Promise<ClassifierRule[]> {
-  if (getPluggySyncMode() === 'on-device') {
-    return fetchDeviceClassifierRules();
-  }
-  const res = await apiRequest<{ rules: ClassifierRule[] }>('/api/classifier/rules', {
-    method: 'GET',
-  });
-  return Array.isArray(res.rules) ? res.rules : [];
-}
-
-export async function createClassifierRule(input: {
-  pattern: string;
-  matchType?: ClassifierRuleMatchType;
-  type: TransactionType;
-  categoryName: string;
-}): Promise<ClassifierRule> {
-  if (getPluggySyncMode() === 'on-device') {
-    return createDeviceClassifierRule({
-      pattern: input.pattern,
-      matchType: input.matchType ?? 'contains',
-      type: input.type,
-      categoryName: input.categoryName,
-      source: 'manual',
-    });
-  }
-  return apiRequest<ClassifierRule>('/api/classifier/rules', {
-    method: 'POST',
-    body: JSON.stringify({
-      pattern: input.pattern,
-      matchType: input.matchType ?? 'contains',
-      type: input.type,
-      categoryName: input.categoryName,
-      source: 'manual',
-    }),
-  });
-}
-
-export async function deleteClassifierRule(id: string): Promise<void> {
-  if (getPluggySyncMode() === 'on-device') {
-    await deleteDeviceClassifierRule(id);
-    return;
-  }
-  await apiRequest<{ ok: boolean }>(`/api/classifier/rules/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  });
-}
-
-export async function reclassifyOthers(): Promise<ReclassifyResult> {
-  if (getPluggySyncMode() === 'on-device') {
-    return reclassifyOthersOnDevice();
-  }
-  return apiRequest<ReclassifyResult>('/api/classifier/reclassify', {
-    method: 'POST',
-    body: JSON.stringify({}),
   });
 }
