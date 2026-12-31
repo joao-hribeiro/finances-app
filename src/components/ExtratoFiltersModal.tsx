@@ -15,6 +15,7 @@ import {
   Calendar,
   CalendarArrowUp,
   Check,
+  Landmark,
   X,
 } from 'lucide-react-native';
 import { CategoryIcon } from '@/components/CategoryIcon';
@@ -25,9 +26,12 @@ import { hexWithAlpha, resolveCategoryColor } from '@/utils/categoryColors';
 export type TypeFilter = 'all' | 'eventual' | 'installment' | 'income';
 export type SortOption = 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc';
 
+export const NO_INSTITUTION_KEY = '__none__';
+
 export interface ExtratoViewSettings {
   typeFilter: TypeFilter;
   selectedCategoryIds: string[];
+  selectedInstitutions: string[];
   sortBy: SortOption;
   groupByDate: boolean;
   showNotes: boolean;
@@ -36,6 +40,7 @@ export interface ExtratoViewSettings {
 export const DEFAULT_EXTRATO_VIEW_SETTINGS: ExtratoViewSettings = {
   typeFilter: 'all',
   selectedCategoryIds: [],
+  selectedInstitutions: [],
   sortBy: 'date_desc',
   groupByDate: true,
   showNotes: true,
@@ -45,6 +50,7 @@ export function countActiveExtratoSettings(settings: ExtratoViewSettings): numbe
   let count = 0;
   if (settings.typeFilter !== 'all') count += 1;
   count += settings.selectedCategoryIds.length;
+  count += settings.selectedInstitutions.length;
   if (settings.sortBy !== 'date_desc') count += 1;
   if (!settings.groupByDate) count += 1;
   if (!settings.showNotes) count += 1;
@@ -94,6 +100,8 @@ interface ExtratoFiltersModalProps {
   visible: boolean;
   settings: ExtratoViewSettings;
   categories: Category[];
+  institutions: string[];
+  hasNoInstitution: boolean;
   onApply: (next: ExtratoViewSettings) => void;
   onClose: () => void;
 }
@@ -102,6 +110,8 @@ export function ExtratoFiltersModal({
   visible,
   settings,
   categories,
+  institutions,
+  hasNoInstitution,
   onApply,
   onClose,
 }: ExtratoFiltersModalProps) {
@@ -112,6 +122,7 @@ export function ExtratoFiltersModal({
       setDraft({
         ...settings,
         selectedCategoryIds: [...settings.selectedCategoryIds],
+        selectedInstitutions: [...settings.selectedInstitutions],
       });
     }
   }, [visible, settings]);
@@ -129,6 +140,7 @@ export function ExtratoFiltersModal({
 
   const draftActiveCount = countActiveExtratoSettings(draft);
   const allCategoriesSelected = draft.selectedCategoryIds.length === 0;
+  const allInstitutionsSelected = draft.selectedInstitutions.length === 0;
 
   const toggleCategory = (categoryId: string) => {
     setDraft((prev) => {
@@ -142,10 +154,23 @@ export function ExtratoFiltersModal({
     });
   };
 
+  const toggleInstitution = (institutionKey: string) => {
+    setDraft((prev) => {
+      const exists = prev.selectedInstitutions.includes(institutionKey);
+      return {
+        ...prev,
+        selectedInstitutions: exists
+          ? prev.selectedInstitutions.filter((item) => item !== institutionKey)
+          : [...prev.selectedInstitutions, institutionKey],
+      };
+    });
+  };
+
   const handleResetDraft = () => {
     setDraft({
       ...DEFAULT_EXTRATO_VIEW_SETTINGS,
       selectedCategoryIds: [],
+      selectedInstitutions: [],
     });
   };
 
@@ -153,6 +178,7 @@ export function ExtratoFiltersModal({
     onApply({
       ...draft,
       selectedCategoryIds: [...draft.selectedCategoryIds],
+      selectedInstitutions: [...draft.selectedInstitutions],
     });
     onClose();
   };
@@ -236,6 +262,118 @@ export function ExtratoFiltersModal({
                   );
                 })}
               </View>
+            </View>
+
+            {/* Instituição de pagamento */}
+            <View style={styles.section}>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={styles.sectionLabel}>Instituição de pagamento</Text>
+                {!allInstitutionsSelected && (
+                  <Pressable
+                    hitSlop={6}
+                    onPress={() =>
+                      setDraft((prev) => ({ ...prev, selectedInstitutions: [] }))
+                    }
+                  >
+                    <Text style={styles.inlineAction}>Selecionar todas</Text>
+                  </Pressable>
+                )}
+              </View>
+
+              {institutions.length === 0 && !hasNoInstitution ? (
+                <Text style={styles.sortDesc}>
+                  Nenhuma instituição identificada neste período.
+                </Text>
+              ) : (
+                <View style={styles.categoriesWrap}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: allInstitutionsSelected }}
+                    onPress={() =>
+                      setDraft((prev) => ({ ...prev, selectedInstitutions: [] }))
+                    }
+                    style={({ pressed }) => [
+                      styles.catPill,
+                      allInstitutionsSelected && styles.catPillAllActive,
+                      pressed && !allInstitutionsSelected && styles.pressedSubtle,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.catPillText,
+                        allInstitutionsSelected && styles.catPillTextAllActive,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      Todas
+                    </Text>
+                  </Pressable>
+
+                  {institutions.map((institution) => {
+                    const active = draft.selectedInstitutions.includes(institution);
+                    return (
+                      <Pressable
+                        key={institution}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: active }}
+                        onPress={() => toggleInstitution(institution)}
+                        style={({ pressed }) => [
+                          styles.catPill,
+                          active && styles.instPillActive,
+                          pressed && !active && styles.pressedSubtle,
+                        ]}
+                      >
+                        <Landmark
+                          size={13}
+                          color={active ? colors.textPrimary : colors.textSecondary}
+                          strokeWidth={1.75}
+                        />
+                        <Text
+                          style={[
+                            styles.catPillText,
+                            active && styles.catPillTextActive,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {institution}
+                        </Text>
+                        {active && (
+                          <Check size={12} color={colors.textPrimary} strokeWidth={2.5} />
+                        )}
+                      </Pressable>
+                    );
+                  })}
+
+                  {hasNoInstitution && (() => {
+                    const active = draft.selectedInstitutions.includes(NO_INSTITUTION_KEY);
+                    return (
+                      <Pressable
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: active }}
+                        onPress={() => toggleInstitution(NO_INSTITUTION_KEY)}
+                        style={({ pressed }) => [
+                          styles.catPill,
+                          active && styles.instPillActive,
+                          pressed && !active && styles.pressedSubtle,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.catPillText,
+                            active && styles.catPillTextActive,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          Sem instituição
+                        </Text>
+                        {active && (
+                          <Check size={12} color={colors.textPrimary} strokeWidth={2.5} />
+                        )}
+                      </Pressable>
+                    );
+                  })()}
+                </View>
+              )}
             </View>
 
             {/* Categorias */}
@@ -616,6 +754,10 @@ const styles = StyleSheet.create({
   },
   catPillAllActive: {
     backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  instPillActive: {
+    backgroundColor: colors.surfaceSubtle,
     borderColor: colors.primary,
   },
   catPillText: {

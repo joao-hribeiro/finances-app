@@ -9,13 +9,14 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Copy, Pencil, Search, SlidersHorizontal, Trash2, X } from 'lucide-react-native';
+import { Copy, Landmark, Pencil, Search, SlidersHorizontal, Trash2, X } from 'lucide-react-native';
 import { CategoryIcon } from '@/components/CategoryIcon';
 import { ConfirmModal, type ConfirmAction } from '@/components/ConfirmModal';
 import {
   countActiveExtratoSettings,
   DEFAULT_EXTRATO_VIEW_SETTINGS,
   ExtratoFiltersModal,
+  NO_INSTITUTION_KEY,
   SORT_OPTIONS,
   TYPE_FILTER_OPTIONS,
   type ExtratoViewSettings,
@@ -68,11 +69,29 @@ export default function ExtratoScreen() {
     return categories.filter((cat) => usedIds.has(cat.id) || !cat.is_archived);
   }, [categories, periodTransactions]);
 
+  const { availableInstitutions, hasNoInstitution } = useMemo(() => {
+    const instSet = new Set<string>();
+    let missing = false;
+    for (const tx of periodTransactions) {
+      const name = tx.institution?.trim();
+      if (name) instSet.add(name);
+      else missing = true;
+    }
+    return {
+      availableInstitutions: Array.from(instSet).sort((a, b) =>
+        a.localeCompare(b, 'pt-BR')
+      ),
+      hasNoInstitution: missing,
+    };
+  }, [periodTransactions]);
+
   const filteredTransactions = useMemo(() => {
     const query = search.trim().toLowerCase();
-    const { typeFilter, selectedCategoryIds, sortBy } = viewSettings;
+    const { typeFilter, selectedCategoryIds, selectedInstitutions, sortBy } = viewSettings;
     const categorySet =
       selectedCategoryIds.length > 0 ? new Set(selectedCategoryIds) : null;
+    const institutionSet =
+      selectedInstitutions.length > 0 ? new Set(selectedInstitutions) : null;
 
     const filtered = periodTransactions.filter((tx) => {
       if (typeFilter === 'eventual' && (tx.type !== 'expense' || tx.is_installment)) {
@@ -87,14 +106,22 @@ export default function ExtratoScreen() {
       if (categorySet && !categorySet.has(tx.category_id)) {
         return false;
       }
+      if (institutionSet) {
+        const instKey = tx.institution?.trim() || NO_INSTITUTION_KEY;
+        if (!institutionSet.has(instKey)) {
+          return false;
+        }
+      }
       if (query) {
         const displayTitle = formatTransactionDisplayTitle(tx).toLowerCase();
         const catName = (categoriesMap.get(tx.category_id)?.name ?? '').toLowerCase();
         const notes = (tx.notes ?? '').toLowerCase();
+        const institution = (tx.institution ?? '').toLowerCase();
         if (
           !displayTitle.includes(query) &&
           !catName.includes(query) &&
-          !notes.includes(query)
+          !notes.includes(query) &&
+          !institution.includes(query)
         ) {
           return false;
         }
@@ -213,6 +240,7 @@ export default function ExtratoScreen() {
     setViewSettings({
       ...DEFAULT_EXTRATO_VIEW_SETTINGS,
       selectedCategoryIds: [],
+      selectedInstitutions: [],
     });
   };
 
@@ -245,6 +273,11 @@ export default function ExtratoScreen() {
                 · {formatDateHeaderPt(tx.date.slice(0, 10))}
               </Text>
             )}
+            {tx.institution ? (
+              <View style={styles.tag}>
+                <Text style={styles.tagText}>{tx.institution}</Text>
+              </View>
+            ) : null}
             {tx.is_installment && (
               <View style={styles.tag}>
                 <Text style={styles.tagText}>Parcelado</Text>
@@ -428,6 +461,34 @@ export default function ExtratoScreen() {
               </Pressable>
             )}
 
+            {viewSettings.selectedInstitutions.map((instKey) => {
+              const label =
+                instKey === NO_INSTITUTION_KEY ? 'Sem instituição' : instKey;
+              return (
+                <Pressable
+                  key={instKey}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remover instituição ${label}`}
+                  onPress={() =>
+                    setViewSettings((prev) => ({
+                      ...prev,
+                      selectedInstitutions: prev.selectedInstitutions.filter(
+                        (item) => item !== instKey
+                      ),
+                    }))
+                  }
+                  style={({ pressed }) => [
+                    styles.activeChip,
+                    pressed && styles.pressedMuted,
+                  ]}
+                >
+                  <Landmark size={12} color={colors.textSecondary} strokeWidth={1.75} />
+                  <Text style={styles.activeChipText}>{label}</Text>
+                  <X size={12} color={colors.textSecondary} strokeWidth={2} />
+                </Pressable>
+              );
+            })}
+
             {viewSettings.selectedCategoryIds.map((catId) => {
               const cat = categoriesMap.get(catId);
               if (!cat) return null;
@@ -582,6 +643,8 @@ export default function ExtratoScreen() {
         visible={filtersModalVisible}
         settings={viewSettings}
         categories={filterCategories}
+        institutions={availableInstitutions}
+        hasNoInstitution={hasNoInstitution}
         onApply={setViewSettings}
         onClose={() => setFiltersModalVisible(false)}
       />

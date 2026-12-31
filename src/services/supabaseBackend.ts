@@ -311,6 +311,7 @@ export async function updateTransaction(
     category_id?: string;
     date?: string;
     notes?: string | null;
+    institution?: string | null;
     classification_source?: ClassificationSource | null;
   }
 ): Promise<Transaction> {
@@ -321,6 +322,9 @@ export async function updateTransaction(
   if (patch.category_id !== undefined) payload.category_id = patch.category_id;
   if (patch.date !== undefined) payload.date = patch.date;
   if (patch.notes !== undefined) payload.notes = patch.notes?.trim() ? patch.notes.trim() : null;
+  if (patch.institution !== undefined) {
+    payload.institution = patch.institution?.trim() ? patch.institution.trim() : null;
+  }
   if (patch.classification_source !== undefined) {
     payload.classification_source = patch.classification_source;
   }

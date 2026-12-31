@@ -442,7 +442,86 @@ function formatAutoSourceLabel(source) {
   }
 }
 
-function normalizePluggyTransaction(rawTx, account, config, ownTaxNumbers = new Set()) {
+function isGenericInstitution(name) {
+  const lower = stripAccentsLower(name);
+  return (
+    !lower ||
+    lower === 'meupluggy' ||
+    lower === 'meu pluggy' ||
+    lower === 'pluggy' ||
+    lower === 'gold' ||
+    lower === 'platinum' ||
+    lower === 'black' ||
+    lower === 'infinite'
+  );
+}
+
+function detectKnownBank(rawText) {
+  const lower = stripAccentsLower(rawText);
+  if (!lower) return null;
+  if (lower.includes('nu pagamentos') || lower.includes('nubank')) return 'Nubank';
+  if (lower.includes('banco inter') || /\binter\b/.test(lower)) return 'Banco Inter';
+  if (lower.includes('mercado pago')) return 'Mercado Pago';
+  if (lower.includes('itau')) return 'Itaú';
+  if (lower.includes('bradesco')) return 'Bradesco';
+  if (lower.includes('santander')) return 'Santander';
+  if (lower.includes('banco do brasil')) return 'Banco do Brasil';
+  if (lower.includes('caixa economica') || /\bcaixa\b/.test(lower)) return 'Caixa';
+  if (lower.includes('c6 bank') || /\bc6\b/.test(lower)) return 'C6 Bank';
+  if (lower.includes('btg pactual') || /\bbtg\b/.test(lower)) return 'BTG Pactual';
+  if (lower.includes('picpay')) return 'PicPay';
+  if (lower.includes('pagbank') || lower.includes('pagseguro')) return 'PagBank';
+  if (lower.includes('sicoob')) return 'Sicoob';
+  if (lower.includes('sicredi')) return 'Sicredi';
+  if (lower.includes('xp investimentos') || /\bxp\b/.test(lower)) return 'XP';
+  return null;
+}
+
+function resolveInstitutionName(connectorName, account, itemInstitution = null) {
+  const rawName = [account?.name, account?.marketingName].filter(Boolean).join(' ').trim();
+  const knownFromAccount = detectKnownBank(rawName);
+  if (knownFromAccount) return knownFromAccount;
+
+  if (itemInstitution && !isGenericInstitution(itemInstitution)) {
+    return itemInstitution;
+  }
+
+  const fromConnector = typeof connectorName === 'string' ? connectorName.trim() : '';
+  if (fromConnector && !isGenericInstitution(fromConnector)) {
+    return detectKnownBank(fromConnector) || fromConnector;
+  }
+
+  const fallback = typeof account?.name === 'string' ? account.name.trim() : '';
+  if (fallback && !isGenericInstitution(fallback)) return fallback;
+
+  const marketingFallback =
+    typeof account?.marketingName === 'string' ? account.marketingName.trim() : '';
+  if (marketingFallback && !isGenericInstitution(marketingFallback)) return marketingFallback;
+
+  return fromConnector || null;
+}
+
+function resolveItemInstitution(connectorName, itemAccounts) {
+  const bankAccounts = (itemAccounts || []).filter(
+    (acc) => String(acc?.type || '').toUpperCase() !== 'CREDIT'
+  );
+  for (const acc of [...bankAccounts, ...(itemAccounts || [])]) {
+    const rawName = [acc?.name, acc?.marketingName].filter(Boolean).join(' ').trim();
+    const known = detectKnownBank(rawName);
+    if (known) return known;
+  }
+  for (const acc of bankAccounts) {
+    const candidate = typeof acc?.name === 'string' ? acc.name.trim() : '';
+    if (candidate && !isGenericInstitution(candidate)) return candidate;
+  }
+  const fromConnector = typeof connectorName === 'string' ? connectorName.trim() : '';
+  if (fromConnector && !isGenericInstitution(fromConnector)) {
+    return detectKnownBank(fromConnector) || fromConnector;
+  }
+  return null;
+}
+
+function normalizePluggyTransaction(rawTx, account, config, ownTaxNumbers = new Set(), institution = null) {
   if (!rawTx || rawTx.id === undefined || rawTx.id === null) {
     return { skip: 'invalid' };
   }
@@ -551,6 +630,7 @@ function normalizePluggyTransaction(rawTx, account, config, ownTaxNumbers = new 
     installmentNumber: validInstallment ? instNum : null,
     installmentTotal: validInstallment ? instTotal : null,
     accountLabel: accountType === 'CREDIT' ? 'Cartão' : 'Conta',
+    institution: resolveInstitutionName(institution, account),
     isRefund,
     rawDescription,
     merchantName,
@@ -622,10 +702,23 @@ export async function syncPluggyNow({
     });
 
     const accountMap = new Map();
+    const accountInstitutionMap = new Map();
     for (const id of cfg.itemIds) {
+      let connectorName = null;
+      try {
+        const itemInfo = await getItem(apiKey, id, baseUrl);
+        connectorName = itemInfo?.connectorName || null;
+      } catch {
+        connectorName = null;
+      }
       const itemAccounts = await listAccounts(apiKey, id, baseUrl);
+      const itemInstitution = resolveItemInstitution(connectorName, itemAccounts);
       for (const acc of itemAccounts) {
         accountMap.set(acc.id, acc);
+        accountInstitutionMap.set(
+          acc.id,
+          resolveInstitutionName(connectorName, acc, itemInstitution)
+        );
       }
     }
     const accounts = [...accountMap.values()];
@@ -643,11 +736,13 @@ export async function syncPluggyNow({
     const from = formatDateIso(fromDate);
     const to = formatDateIso(today);
 
-    const existingExternalIds = new Set(
-      (db.transactions || [])
-        .map((tx) => tx.external_id)
-        .filter((id) => typeof id === 'string' && id.length > 0)
-    );
+    const existingByExternalId = new Map();
+    for (const tx of db.transactions || []) {
+      if (typeof tx.external_id === 'string' && tx.external_id.length > 0) {
+        existingByExternalId.set(tx.external_id, tx);
+      }
+    }
+    const existingExternalIds = new Set(existingByExternalId.keys());
 
     const ownTaxNumbers = new Set(
       accounts
@@ -657,6 +752,7 @@ export async function syncPluggyNow({
 
     let fetched = 0;
     let skippedDuplicates = 0;
+    let backfilledInstitutions = 0;
     let skippedFiltered = 0;
     let skippedInvalid = 0;
     const normalizedPool = [];
@@ -665,9 +761,16 @@ export async function syncPluggyNow({
     for (const account of targetAccounts) {
       const rawTxs = await listTransactions(apiKey, account.id, { from, to, baseUrl });
       fetched += rawTxs.length;
+      const accountInstitution = accountInstitutionMap.get(account.id) || null;
 
       for (const rawTx of rawTxs) {
-        const normalized = normalizePluggyTransaction(rawTx, account, cfg, ownTaxNumbers);
+        const normalized = normalizePluggyTransaction(
+          rawTx,
+          account,
+          cfg,
+          ownTaxNumbers,
+          accountInstitution
+        );
         if (normalized.skip === 'invalid') {
           skippedInvalid += 1;
           continue;
@@ -696,6 +799,16 @@ export async function syncPluggyNow({
         continue;
       }
       if (existingExternalIds.has(normalized.externalId)) {
+        const existingTx = existingByExternalId.get(normalized.externalId);
+        if (
+          existingTx &&
+          normalized.institution &&
+          !isGenericInstitution(normalized.institution) &&
+          isGenericInstitution(existingTx.institution)
+        ) {
+          existingTx.institution = normalized.institution;
+          backfilledInstitutions += 1;
+        }
         skippedDuplicates += 1;
         continue;
       }
@@ -747,7 +860,7 @@ export async function syncPluggyNow({
         const clsSource = decision?.source || 'fallback';
         classifiedBy[clsSource] = (classifiedBy[clsSource] || 0) + 1;
 
-        const noteParts = ['Nubank', c.accountLabel];
+        const noteParts = [c.institution || 'Pluggy', c.accountLabel];
         if (c.isRefund) noteParts.push('Estorno cartão');
         if (clsSource === 'fallback') {
           noteParts.push('Revisar categoria');
@@ -769,6 +882,7 @@ export async function syncPluggyNow({
           notes: noteParts.join(' · '),
           created_at: c.createdAt,
           external_id: c.externalId,
+          institution: c.institution || null,
           source: 'pluggy',
           classification_source: clsSource,
         });
@@ -789,6 +903,7 @@ export async function syncPluggyNow({
       fetched,
       imported,
       skippedDuplicates,
+      backfilledInstitutions,
       skippedFiltered,
       skippedInvalid,
       classifiedBy,

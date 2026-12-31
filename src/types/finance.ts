@@ -60,6 +60,7 @@ export interface Transaction {
   notes: string | null;
   created_at: string;
   external_id?: string | null;
+  institution?: string | null;
   source?: TransactionSource;
   classification_source?: ClassificationSource | null;
 }
@@ -76,6 +77,7 @@ export interface TransactionInsert {
   installment_total: number | null;
   notes: string | null;
   external_id?: string | null;
+  institution?: string | null;
   source?: TransactionSource;
   classification_source?: ClassificationSource | null;
 }

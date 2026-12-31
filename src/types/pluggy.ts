@@ -26,6 +26,7 @@ export interface PluggySyncResult {
   fetched: number;
   imported: number;
   skippedDuplicates: number;
+  backfilledInstitutions?: number;
   skippedFiltered: number;
   skippedInvalid: number;
   classifiedBy: PluggySyncBreakdown;

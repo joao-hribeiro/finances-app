@@ -404,11 +404,11 @@ function schedulePluggyAutoSync({ runStartupCheck = false } = {}) {
     syncInProgress = true;
     try {
       const result = await syncPluggyNow({ db, dataDir: DATA_DIR });
-      if (result.imported > 0) {
+      if (result.imported > 0 || (result.backfilledInstitutions || 0) > 0) {
         await saveDbAndBroadcast();
       }
       console.log(
-        `[pluggy-sync] (${reason}) buscadas=${result.fetched} importadas=${result.imported} duplicadas=${result.skippedDuplicates}`
+        `[pluggy-sync] (${reason}) buscadas=${result.fetched} importadas=${result.imported} duplicadas=${result.skippedDuplicates} instituicoes_atualizadas=${result.backfilledInstitutions || 0}`
       );
     } catch (err) {
       console.error(
@@ -484,7 +484,7 @@ async function handleApi(req, res, pathname) {
           dataDir: DATA_DIR,
           daysOverride: body.days,
         });
-        if (result.imported > 0) {
+        if (result.imported > 0 || (result.backfilledInstitutions || 0) > 0) {
           await saveDbAndBroadcast();
         }
         return sendJson(res, 200, result);
@@ -636,6 +636,7 @@ async function handleApi(req, res, pathname) {
             : null,
         notes: row.notes ? String(row.notes).trim() : null,
         external_id: row.external_id ? String(row.external_id) : null,
+        institution: row.institution ? String(row.institution).trim() : null,
         source: row.source === 'pluggy' ? 'pluggy' : 'manual',
         classification_source: row.classification_source || null,
         created_at: now,
@@ -666,6 +667,7 @@ async function handleApi(req, res, pathname) {
             : null,
         notes: row.notes ? String(row.notes).trim() : null,
         external_id: row.external_id ? String(row.external_id) : null,
+        institution: row.institution ? String(row.institution).trim() : null,
         source: row.source === 'pluggy' ? 'pluggy' : 'manual',
         classification_source: row.classification_source || null,
         created_at: new Date().toISOString(),
@@ -729,6 +731,12 @@ async function handleApi(req, res, pathname) {
               ? String(body.notes).trim()
               : null
             : current.notes,
+        institution:
+          body.institution !== undefined
+            ? body.institution && String(body.institution).trim()
+              ? String(body.institution).trim()
+              : null
+            : current.institution ?? null,
         classification_source:
           body.classification_source !== undefined
             ? body.classification_source

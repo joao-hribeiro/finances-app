@@ -52,7 +52,7 @@ async function main() {
     daysOverride,
   });
 
-  if (result.imported > 0) {
+  if (result.imported > 0 || (result.backfilledInstitutions || 0) > 0) {
     saveDb(db);
   }
 
@@ -63,6 +63,9 @@ async function main() {
   console.log(`  Transações buscadas:  ${result.fetched}`);
   console.log(`  Novas importadas:     ${result.imported}`);
   console.log(`  Duplicadas ignoradas: ${result.skippedDuplicates}`);
+  if ((result.backfilledInstitutions || 0) > 0) {
+    console.log(`  Instituições preench.: ${result.backfilledInstitutions}`);
+  }
   console.log(`  Filtradas (fatura/RDB): ${result.skippedFiltered}`);
   if (result.skippedInvalid > 0) {
     console.log(`  Inválidas ignoradas:  ${result.skippedInvalid}`);

@@ -49,6 +49,7 @@ create table if not exists public.transactions (
   installment_total int check (installment_total is null or installment_total >= 2),
   notes text,
   external_id text,
+  institution text,
   source text not null default 'manual' check (source in ('manual', 'pluggy')),
   classification_source text check (
     classification_source is null
@@ -75,6 +76,9 @@ create table if not exists public.transactions (
 -- Migração idempotente para bases existentes
 alter table public.transactions
   add column if not exists external_id text;
+
+alter table public.transactions
+  add column if not exists institution text;
 
 alter table public.transactions
   add column if not exists source text not null default 'manual';
@@ -119,6 +123,10 @@ create index if not exists idx_transactions_installment_group_id
 create unique index if not exists idx_transactions_external_id_unique
   on public.transactions (external_id)
   where external_id is not null;
+
+create index if not exists idx_transactions_institution
+  on public.transactions (institution)
+  where institution is not null;
 
 create index if not exists idx_fixed_expenses_category_id
   on public.fixed_expenses (category_id);

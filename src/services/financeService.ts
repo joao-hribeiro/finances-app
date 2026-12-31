@@ -111,6 +111,7 @@ export async function updateTransaction(
     category_id?: string;
     date?: string;
     notes?: string | null;
+    institution?: string | null;
     classification_source?: ClassificationSource | null;
   }
 ): Promise<Transaction> {

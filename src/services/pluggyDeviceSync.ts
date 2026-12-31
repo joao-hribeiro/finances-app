@@ -700,6 +700,89 @@ function formatAutoSourceLabel(source: ClassificationSource): string {
   }
 }
 
+function isGenericInstitution(name?: string | null): boolean {
+  const lower = stripAccentsLower(name ?? '');
+  return (
+    !lower ||
+    lower === 'meupluggy' ||
+    lower === 'meu pluggy' ||
+    lower === 'pluggy' ||
+    lower === 'gold' ||
+    lower === 'platinum' ||
+    lower === 'black' ||
+    lower === 'infinite'
+  );
+}
+
+function detectKnownBank(rawText: string): string | null {
+  const lower = stripAccentsLower(rawText);
+  if (!lower) return null;
+  if (lower.includes('nu pagamentos') || lower.includes('nubank')) return 'Nubank';
+  if (lower.includes('banco inter') || /\binter\b/.test(lower)) return 'Banco Inter';
+  if (lower.includes('mercado pago')) return 'Mercado Pago';
+  if (lower.includes('itau')) return 'Itaú';
+  if (lower.includes('bradesco')) return 'Bradesco';
+  if (lower.includes('santander')) return 'Santander';
+  if (lower.includes('banco do brasil')) return 'Banco do Brasil';
+  if (lower.includes('caixa economica') || /\bcaixa\b/.test(lower)) return 'Caixa';
+  if (lower.includes('c6 bank') || /\bc6\b/.test(lower)) return 'C6 Bank';
+  if (lower.includes('btg pactual') || /\bbtg\b/.test(lower)) return 'BTG Pactual';
+  if (lower.includes('picpay')) return 'PicPay';
+  if (lower.includes('pagbank') || lower.includes('pagseguro')) return 'PagBank';
+  if (lower.includes('sicoob')) return 'Sicoob';
+  if (lower.includes('sicredi')) return 'Sicredi';
+  if (lower.includes('xp investimentos') || /\bxp\b/.test(lower)) return 'XP';
+  return null;
+}
+
+function resolveInstitutionName(
+  connectorName: string | null | undefined,
+  account: PluggyAccountSummary,
+  itemInstitution: string | null = null
+): string | null {
+  const rawName = [account.name, account.marketingName].filter(Boolean).join(' ').trim();
+  const knownFromAccount = detectKnownBank(rawName);
+  if (knownFromAccount) return knownFromAccount;
+
+  if (itemInstitution && !isGenericInstitution(itemInstitution)) {
+    return itemInstitution;
+  }
+
+  const fromConnector = typeof connectorName === 'string' ? connectorName.trim() : '';
+  if (fromConnector && !isGenericInstitution(fromConnector)) {
+    return detectKnownBank(fromConnector) || fromConnector;
+  }
+
+  const fallback = account.name?.trim() || '';
+  if (fallback && !isGenericInstitution(fallback)) return fallback;
+
+  const marketingFallback = account.marketingName?.trim() || '';
+  if (marketingFallback && !isGenericInstitution(marketingFallback)) return marketingFallback;
+
+  return fromConnector || null;
+}
+
+function resolveItemInstitution(
+  connectorName: string | null | undefined,
+  itemAccounts: PluggyAccountSummary[]
+): string | null {
+  const bankAccounts = itemAccounts.filter((acc) => acc.type.toUpperCase() !== 'CREDIT');
+  for (const acc of [...bankAccounts, ...itemAccounts]) {
+    const rawName = [acc.name, acc.marketingName].filter(Boolean).join(' ').trim();
+    const known = detectKnownBank(rawName);
+    if (known) return known;
+  }
+  for (const acc of bankAccounts) {
+    const candidate = acc.name?.trim() || '';
+    if (candidate && !isGenericInstitution(candidate)) return candidate;
+  }
+  const fromConnector = typeof connectorName === 'string' ? connectorName.trim() : '';
+  if (fromConnector && !isGenericInstitution(fromConnector)) {
+    return detectKnownBank(fromConnector) || fromConnector;
+  }
+  return null;
+}
+
 export async function testDevicePluggyConnection(): Promise<PluggyTestResult> {
   const cfg = await readStoredConfig();
   const clientId = (cfg.clientId ?? '').trim();
@@ -756,10 +839,23 @@ export async function syncPluggyOnDevice(options?: {
   try {
     const apiKey = await authenticateDevice(clientId, clientSecret);
     const accountMap = new Map<string, PluggyAccountSummary>();
+    const accountInstitutionMap = new Map<string, string | null>();
     for (const id of itemIds) {
+      let connectorName: string | null = null;
+      try {
+        const itemInfo = await fetchPluggyItem(apiKey, id);
+        connectorName = itemInfo.connectorName;
+      } catch {
+        connectorName = null;
+      }
       const itemAccounts = await fetchPluggyAccounts(apiKey, id);
+      const itemInstitution = resolveItemInstitution(connectorName, itemAccounts);
       for (const acc of itemAccounts) {
         accountMap.set(acc.id, acc);
+        accountInstitutionMap.set(
+          acc.id,
+          resolveInstitutionName(connectorName, acc, itemInstitution)
+        );
       }
     }
     const accounts = Array.from(accountMap.values());
@@ -778,11 +874,12 @@ export async function syncPluggyOnDevice(options?: {
     const to = formatDateIso(today);
 
     const dbData = await fetchAllDataForExport();
-    const existingExternalIds = new Set(
+    const existingByExternalId = new Map(
       dbData.transactions
-        .map((tx) => tx.external_id)
-        .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        .filter((tx) => typeof tx.external_id === 'string' && tx.external_id.length > 0)
+        .map((tx) => [tx.external_id as string, tx])
     );
+    const existingExternalIds = new Set(existingByExternalId.keys());
 
     const ignoreBill =
       cfg.ignoreCreditCardPayments !== undefined ? Boolean(cfg.ignoreCreditCardPayments) : true;
@@ -808,6 +905,7 @@ export async function syncPluggyOnDevice(options?: {
       installmentNumber: number | null;
       installmentTotal: number | null;
       accountLabel: string;
+      institution: string | null;
       isRefund: boolean;
       rawDescription: string;
       merchantName: string;
@@ -825,6 +923,8 @@ export async function syncPluggyOnDevice(options?: {
     for (const account of targetAccounts) {
       const rawTxs = await fetchPluggyTransactions(apiKey, account.id, from, to);
       fetched += rawTxs.length;
+      const accountInstitution =
+        accountInstitutionMap.get(account.id) ?? resolveInstitutionName(null, account);
 
       for (const rawTx of rawTxs) {
         if (!rawTx || rawTx.id === undefined || rawTx.id === null) {
@@ -953,6 +1053,7 @@ export async function syncPluggyOnDevice(options?: {
           installmentNumber: validInstallment ? instNum : null,
           installmentTotal: validInstallment ? instTotal : null,
           accountLabel: accountType === 'CREDIT' ? 'Cartão' : 'Conta',
+          institution: accountInstitution,
           isRefund,
           rawDescription,
           merchantName,
@@ -1011,6 +1112,17 @@ export async function syncPluggyOnDevice(options?: {
         continue;
       }
       if (existingExternalIds.has(normalized.externalId)) {
+        const existingTx = existingByExternalId.get(normalized.externalId);
+        if (
+          existingTx &&
+          normalized.institution &&
+          !isGenericInstitution(normalized.institution) &&
+          isGenericInstitution(existingTx.institution)
+        ) {
+          await updateTransaction(existingTx.id, {
+            institution: normalized.institution,
+          });
+        }
         skippedDuplicates += 1;
         continue;
       }
@@ -1061,7 +1173,9 @@ export async function syncPluggyOnDevice(options?: {
         const clsSource: ClassificationSource = decision?.source ?? 'fallback';
         classifiedBy[clsSource] += 1;
 
-        const noteParts = [accountTag(c.accountLabel)];
+        const noteParts = [
+          c.institution ? `${c.institution} · ${c.accountLabel}` : accountTag(c.accountLabel),
+        ];
         if (c.isRefund) noteParts.push('Estorno cartão');
         if (clsSource === 'fallback') {
           noteParts.push('Revisar categoria');
@@ -1081,6 +1195,7 @@ export async function syncPluggyOnDevice(options?: {
           installment_total: c.installmentTotal,
           notes: noteParts.join(' · '),
           external_id: c.externalId,
+          institution: c.institution,
           source: 'pluggy',
           classification_source: clsSource,
         };
