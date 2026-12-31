@@ -1,0 +1,25 @@
+# Configuracao minima do Supabase CLI para gerenciar migrations e seed local.
+# Para apontar para outra nuvem Postgres no futuro, as migrations em
+# `supabase/migrations/*.sql` sao SQL PostgreSQL puro (com blocos Supabase
+# protegidos por checagem de existencia de roles/publicacao).
+project_id = "finances-app"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 17
+
+[db.migrations]
+enabled = true
+schema_paths = []
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]

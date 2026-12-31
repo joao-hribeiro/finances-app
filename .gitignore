@@ -47,6 +47,7 @@ data/
 
 # personal imported spreadsheet seed
 supabase/import-seed.sql
+supabase/.temp/
 
 # Python / ML
 ml/.venv/
