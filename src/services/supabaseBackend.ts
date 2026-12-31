@@ -4,6 +4,12 @@ import type {
   ClassificationSource,
   FixedExpense,
   FixedExpensePayment,
+  Investment,
+  InvestmentCategory,
+  InvestmentInsert,
+  InvestmentMovement,
+  InvestmentMovementInsert,
+  InvestmentMovementType,
   Transaction,
   TransactionInsert,
   TransactionType,
@@ -86,6 +92,24 @@ function normalizeFixedPayment(row: FixedExpensePayment): FixedExpensePayment {
     ...row,
     amount: Number(row.amount),
     is_paid: Boolean(row.is_paid),
+  };
+}
+
+function normalizeInvestment(row: Investment): Investment {
+  return {
+    ...row,
+    current_balance: Number(row.current_balance),
+    institution: row.institution ?? null,
+    notes: row.notes ?? null,
+    is_archived: Boolean(row.is_archived),
+  };
+}
+
+function normalizeInvestmentMovement(row: InvestmentMovement): InvestmentMovement {
+  return {
+    ...row,
+    amount: Number(row.amount),
+    notes: row.notes ?? null,
   };
 }
 
@@ -413,24 +437,229 @@ export async function duplicateIncomesToMonth(
   return (data ?? []).map((row) => normalizeTransaction(row as Transaction));
 }
 
+export async function fetchInvestments(): Promise<Investment[]> {
+  const client = requireClient();
+  const { data, error } = await client
+    .from('investments')
+    .select('*')
+    .order('is_archived', { ascending: true })
+    .order('name', { ascending: true });
+  if (error) throw error;
+  return (data ?? []).map((row) => normalizeInvestment(row as Investment));
+}
+
+export async function createInvestment(input: InvestmentInsert): Promise<Investment> {
+  const client = requireClient();
+  const nowIso = new Date().toISOString();
+  const { data, error } = await client
+    .from('investments')
+    .insert({
+      name: input.name.trim(),
+      category: input.category,
+      institution: input.institution?.trim() ? input.institution.trim() : null,
+      current_balance: Math.max(0, Number(input.current_balance) || 0),
+      notes: input.notes?.trim() ? input.notes.trim() : null,
+      is_archived: false,
+      updated_at: nowIso,
+    })
+    .select('*')
+    .single();
+  if (error) throw error;
+  return normalizeInvestment(data as Investment);
+}
+
+export async function updateInvestment(
+  id: string,
+  patch: {
+    name?: string;
+    category?: InvestmentCategory;
+    institution?: string | null;
+    current_balance?: number;
+    notes?: string | null;
+    is_archived?: boolean;
+  }
+): Promise<Investment> {
+  const client = requireClient();
+  const payload: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+  if (patch.name !== undefined) payload.name = patch.name.trim();
+  if (patch.category !== undefined) payload.category = patch.category;
+  if (patch.institution !== undefined) {
+    payload.institution = patch.institution?.trim() ? patch.institution.trim() : null;
+  }
+  if (patch.current_balance !== undefined) {
+    payload.current_balance = Math.max(0, Number(patch.current_balance) || 0);
+  }
+  if (patch.notes !== undefined) {
+    payload.notes = patch.notes?.trim() ? patch.notes.trim() : null;
+  }
+  if (patch.is_archived !== undefined) payload.is_archived = patch.is_archived;
+
+  const { data, error } = await client
+    .from('investments')
+    .update(payload)
+    .eq('id', id)
+    .select('*')
+    .single();
+  if (error) throw error;
+  return normalizeInvestment(data as Investment);
+}
+
+export async function deleteInvestment(id: string): Promise<void> {
+  const client = requireClient();
+  const { error } = await client.from('investments').delete().eq('id', id);
+  if (error) throw error;
+}
+
+export async function fetchInvestmentMovements(): Promise<InvestmentMovement[]> {
+  const client = requireClient();
+  const { data, error } = await client
+    .from('investment_movements')
+    .select('*')
+    .order('date', { ascending: false })
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return (data ?? []).map((row) => normalizeInvestmentMovement(row as InvestmentMovement));
+}
+
+export async function createInvestmentMovement(
+  input: InvestmentMovementInsert,
+  options?: { syncBalance?: boolean }
+): Promise<InvestmentMovement> {
+  const client = requireClient();
+  const syncBalance = options?.syncBalance !== false;
+  const amount = Number(input.amount);
+
+  const { data, error } = await client
+    .from('investment_movements')
+    .insert({
+      investment_id: input.investment_id,
+      type: input.type,
+      amount,
+      date: input.date,
+      notes: input.notes?.trim() ? input.notes.trim() : null,
+    })
+    .select('*')
+    .single();
+  if (error) throw error;
+
+  if (syncBalance) {
+    const { data: invData, error: invErr } = await client
+      .from('investments')
+      .select('current_balance')
+      .eq('id', input.investment_id)
+      .single();
+    if (!invErr && invData) {
+      const current = Number((invData as { current_balance: number }).current_balance) || 0;
+      const next =
+        input.type === 'contribution'
+          ? Math.round((current + amount) * 100) / 100
+          : Math.max(0, Math.round((current - amount) * 100) / 100);
+      await client
+        .from('investments')
+        .update({ current_balance: next, updated_at: new Date().toISOString() })
+        .eq('id', input.investment_id);
+    }
+  }
+
+  return normalizeInvestmentMovement(data as InvestmentMovement);
+}
+
+export async function updateInvestmentMovement(
+  id: string,
+  patch: {
+    investment_id?: string;
+    type?: InvestmentMovementType;
+    amount?: number;
+    date?: string;
+    notes?: string | null;
+  }
+): Promise<InvestmentMovement> {
+  const client = requireClient();
+  const payload: Record<string, unknown> = {};
+  if (patch.investment_id !== undefined) payload.investment_id = patch.investment_id;
+  if (patch.type !== undefined) payload.type = patch.type;
+  if (patch.amount !== undefined) payload.amount = Number(patch.amount);
+  if (patch.date !== undefined) payload.date = patch.date;
+  if (patch.notes !== undefined) {
+    payload.notes = patch.notes?.trim() ? patch.notes.trim() : null;
+  }
+
+  const { data, error } = await client
+    .from('investment_movements')
+    .update(payload)
+    .eq('id', id)
+    .select('*')
+    .single();
+  if (error) throw error;
+  return normalizeInvestmentMovement(data as InvestmentMovement);
+}
+
+export async function deleteInvestmentMovement(
+  id: string,
+  options?: { revertBalance?: boolean }
+): Promise<void> {
+  const client = requireClient();
+  const revertBalance = Boolean(options?.revertBalance);
+  let movementToRevert: InvestmentMovement | null = null;
+
+  if (revertBalance) {
+    const { data } = await client
+      .from('investment_movements')
+      .select('*')
+      .eq('id', id)
+      .single();
+    if (data) movementToRevert = normalizeInvestmentMovement(data as InvestmentMovement);
+  }
+
+  const { error } = await client.from('investment_movements').delete().eq('id', id);
+  if (error) throw error;
+
+  if (movementToRevert) {
+    const { data: invData, error: invErr } = await client
+      .from('investments')
+      .select('current_balance')
+      .eq('id', movementToRevert.investment_id)
+      .single();
+    if (!invErr && invData) {
+      const current = Number((invData as { current_balance: number }).current_balance) || 0;
+      const next =
+        movementToRevert.type === 'contribution'
+          ? Math.max(0, Math.round((current - movementToRevert.amount) * 100) / 100)
+          : Math.round((current + movementToRevert.amount) * 100) / 100;
+      await client
+        .from('investments')
+        .update({ current_balance: next, updated_at: new Date().toISOString() })
+        .eq('id', movementToRevert.investment_id);
+    }
+  }
+}
+
 export async function fetchAllDataForExport(): Promise<{
   categories: Category[];
   transactions: Transaction[];
   fixedExpenses: FixedExpense[];
   fixedExpensePayments: FixedExpensePayment[];
+  investments: Investment[];
+  investmentMovements: InvestmentMovement[];
 }> {
   const client = requireClient();
-  const [catRes, txRes, feRes, payRes] = await Promise.all([
+  const [catRes, txRes, feRes, payRes, invRes, movRes] = await Promise.all([
     client.from('categories').select('*').order('type').order('name'),
     client.from('transactions').select('*').order('date', { ascending: true }),
     client.from('fixed_expenses').select('*').order('due_day').order('title'),
     client.from('fixed_expense_payments').select('*').order('month_key', { ascending: true }),
+    client.from('investments').select('*').order('is_archived').order('name'),
+    client.from('investment_movements').select('*').order('date', { ascending: true }),
   ]);
 
   if (catRes.error) throw catRes.error;
   if (txRes.error) throw txRes.error;
   if (feRes.error) throw feRes.error;
   if (payRes.error) throw payRes.error;
+  if (invRes.error) throw invRes.error;
+  if (movRes.error) throw movRes.error;
 
   return {
     categories: (catRes.data ?? []).map((row) => normalizeCategory(row as Category)),
@@ -438,6 +667,10 @@ export async function fetchAllDataForExport(): Promise<{
     fixedExpenses: (feRes.data ?? []).map((row) => normalizeFixedExpense(row as FixedExpense)),
     fixedExpensePayments: (payRes.data ?? []).map((row) =>
       normalizeFixedPayment(row as FixedExpensePayment)
+    ),
+    investments: (invRes.data ?? []).map((row) => normalizeInvestment(row as Investment)),
+    investmentMovements: (movRes.data ?? []).map((row) =>
+      normalizeInvestmentMovement(row as InvestmentMovement)
     ),
   };
 }

@@ -45,6 +45,8 @@ export default function AjustesScreen() {
     periodTransactions,
     fixedExpenses,
     fixedPayments,
+    investments,
+    periodInvestmentMovements,
     refreshing,
     refreshAll,
   } = useFinance();
@@ -155,6 +157,8 @@ export default function AjustesScreen() {
             transactions: periodTransactions,
             fixedExpenses,
             fixedExpensePayments: periodPayments,
+            investments,
+            investmentMovements: periodInvestmentMovements,
           });
           const result = await exportFile({
             filename: `finances-app-${suffix}.json`,

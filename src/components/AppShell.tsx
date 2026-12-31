@@ -7,6 +7,7 @@ import {
   List,
   Plus,
   Settings,
+  TrendingUp,
   type LucideIcon,
 } from 'lucide-react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,7 +17,8 @@ import { colors, layout, radii } from '@/theme/tokens';
 
 interface NavItem {
   label: string;
-  href: '/' | '/extrato' | '/fixos' | '/ajustes';
+  shortLabel?: string;
+  href: '/' | '/extrato' | '/fixos' | '/investimentos' | '/ajustes';
   Icon: LucideIcon;
 }
 
@@ -24,6 +26,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Resumo', href: '/', Icon: LayoutDashboard },
   { label: 'Extrato', href: '/extrato', Icon: List },
   { label: 'Fixos', href: '/fixos', Icon: CalendarCheck },
+  { label: 'Investimentos', shortLabel: 'Invest.', href: '/investimentos', Icon: TrendingUp },
   { label: 'Ajustes', href: '/ajustes', Icon: Settings },
 ];
 
@@ -40,8 +43,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return normalizedPath.startsWith(href);
   };
 
-  // FAB visível na tela inicial (Resumo) e no Extrato
-  const showFab = !isDesktop && (isRouteActive('/') || isRouteActive('/extrato'));
+  // FAB visível no Resumo, Extrato e Investimentos
+  const isInvestmentsRoute = isRouteActive('/investimentos');
+  const showFab =
+    !isDesktop && (isRouteActive('/') || isRouteActive('/extrato') || isInvestmentsRoute);
 
   const syncDotColor =
     storageBackend === 'supabase'
@@ -147,8 +152,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {showFab && (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Novo gasto rápido"
-          onPress={() => openQuickEntry({ initialMode: 'eventual' })}
+          accessibilityLabel={
+            isInvestmentsRoute ? 'Novo aporte ou resgate' : 'Novo gasto rápido'
+          }
+          onPress={() =>
+            openQuickEntry({
+              initialMode: isInvestmentsRoute ? 'investment' : 'eventual',
+            })
+          }
           style={({ pressed }) => [
             styles.fab,
             { bottom: layout.mobileTabHeight + Math.max(insets.bottom, 8) + 14 },
@@ -165,7 +176,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           { paddingBottom: Math.max(insets.bottom, Platform.OS === 'web' ? 6 : 8) },
         ]}
       >
-        {NAV_ITEMS.map(({ label, href, Icon }) => {
+        {NAV_ITEMS.map(({ label, shortLabel, href, Icon }) => {
           const active = isRouteActive(href);
           return (
             <Pressable
@@ -180,8 +191,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 color={active ? colors.textPrimary : colors.textMuted}
                 strokeWidth={active ? 2 : 1.75}
               />
-              <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
-                {label}
+              <Text
+                style={[styles.tabLabel, active && styles.tabLabelActive]}
+                numberOfLines={1}
+              >
+                {shortLabel ?? label}
               </Text>
             </Pressable>
           );

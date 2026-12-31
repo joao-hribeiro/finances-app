@@ -25,6 +25,8 @@ export interface PluggySyncResult {
   ok: boolean;
   fetched: number;
   imported: number;
+  importedInvestments?: number;
+  syncedInvestmentAssets?: number;
   skippedDuplicates: number;
   skippedFiltered: number;
   skippedInvalid: number;

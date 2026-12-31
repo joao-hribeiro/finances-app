@@ -1,6 +1,6 @@
 export type TransactionType = 'expense' | 'income';
 
-export type EntryMode = 'eventual' | 'installment' | 'income';
+export type EntryMode = 'eventual' | 'installment' | 'income' | 'investment';
 
 export type InstallmentAmountMode = 'total' | 'per_installment';
 
@@ -157,4 +157,92 @@ export interface MonthlyEvolutionPoint {
   income: number;
   expenses: number;
   balance: number;
+}
+
+export type InvestmentCategory =
+  | 'fixed_income'
+  | 'stocks'
+  | 'real_estate'
+  | 'funds'
+  | 'crypto'
+  | 'pension'
+  | 'other';
+
+export type InvestmentMovementType = 'contribution' | 'redemption';
+
+export interface Investment {
+  id: string;
+  name: string;
+  category: InvestmentCategory;
+  institution: string | null;
+  current_balance: number;
+  notes: string | null;
+  is_archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InvestmentInsert {
+  name: string;
+  category: InvestmentCategory;
+  institution?: string | null;
+  current_balance: number;
+  notes?: string | null;
+}
+
+export interface InvestmentMovement {
+  id: string;
+  investment_id: string;
+  type: InvestmentMovementType;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  notes: string | null;
+  created_at: string;
+}
+
+export interface InvestmentMovementInsert {
+  investment_id: string;
+  type: InvestmentMovementType;
+  amount: number;
+  date: string;
+  notes?: string | null;
+}
+
+export interface InvestmentPositionItem {
+  investment: Investment;
+  totalContributions: number;
+  totalRedemptions: number;
+  netInvested: number;
+  currentBalance: number;
+  returnAmount: number;
+  returnPct: number | null;
+  portfolioSharePct: number;
+}
+
+export interface InvestmentAllocationItem {
+  category: InvestmentCategory;
+  label: string;
+  color: string;
+  icon: string;
+  balance: number;
+  percentage: number;
+  count: number;
+}
+
+export interface PortfolioSummary {
+  totalBalance: number;
+  totalContributions: number;
+  totalRedemptions: number;
+  totalNetInvested: number;
+  totalReturn: number;
+  totalReturnPct: number | null;
+  activeCount: number;
+  archivedCount: number;
+}
+
+export interface PeriodInvestmentSummary {
+  contributions: number;
+  redemptions: number;
+  netInvested: number;
+  movementCount: number;
 }

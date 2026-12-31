@@ -4,6 +4,12 @@ import type {
   ClassificationSource,
   FixedExpense,
   FixedExpensePayment,
+  Investment,
+  InvestmentCategory,
+  InvestmentInsert,
+  InvestmentMovement,
+  InvestmentMovementInsert,
+  InvestmentMovementType,
   Transaction,
   TransactionInsert,
   TransactionType,
@@ -54,6 +60,10 @@ async function readDb(): Promise<LocalDatabaseState> {
       fixedExpenses: Array.isArray(parsed.fixedExpenses) ? parsed.fixedExpenses : [],
       fixedExpensePayments: Array.isArray(parsed.fixedExpensePayments)
         ? parsed.fixedExpensePayments
+        : [],
+      investments: Array.isArray(parsed.investments) ? parsed.investments : [],
+      investmentMovements: Array.isArray(parsed.investmentMovements)
+        ? parsed.investmentMovements
         : [],
     };
   } catch {
@@ -393,6 +403,188 @@ export async function duplicateIncomesToMonth(
   return createInstallmentTransactions(rows);
 }
 
+export async function fetchInvestments(): Promise<Investment[]> {
+  const db = await readDb();
+  return [...db.investments].sort((a, b) => {
+    if (a.is_archived !== b.is_archived) return a.is_archived ? 1 : -1;
+    return a.name.localeCompare(b.name, 'pt-BR');
+  });
+}
+
+export async function createInvestment(input: InvestmentInsert): Promise<Investment> {
+  return mutateDb((db) => {
+    const nowIso = new Date().toISOString();
+    const created: Investment = {
+      id: generateUUID(),
+      name: input.name.trim(),
+      category: input.category,
+      institution: input.institution?.trim() ? input.institution.trim() : null,
+      current_balance: Math.max(0, Number(input.current_balance) || 0),
+      notes: input.notes?.trim() ? input.notes.trim() : null,
+      is_archived: false,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    db.investments.push(created);
+    return created;
+  });
+}
+
+export async function updateInvestment(
+  id: string,
+  patch: {
+    name?: string;
+    category?: InvestmentCategory;
+    institution?: string | null;
+    current_balance?: number;
+    notes?: string | null;
+    is_archived?: boolean;
+  }
+): Promise<Investment> {
+  return mutateDb((db) => {
+    const idx = db.investments.findIndex((i) => i.id === id);
+    if (idx < 0) throw new Error('Investimento não encontrado.');
+    const current = db.investments[idx];
+    const updated: Investment = {
+      ...current,
+      name: patch.name !== undefined ? patch.name.trim() : current.name,
+      category: patch.category !== undefined ? patch.category : current.category,
+      institution:
+        patch.institution !== undefined
+          ? patch.institution?.trim()
+            ? patch.institution.trim()
+            : null
+          : current.institution,
+      current_balance:
+        patch.current_balance !== undefined
+          ? Math.max(0, Number(patch.current_balance) || 0)
+          : current.current_balance,
+      notes:
+        patch.notes !== undefined
+          ? patch.notes?.trim()
+            ? patch.notes.trim()
+            : null
+          : current.notes,
+      is_archived: patch.is_archived !== undefined ? patch.is_archived : current.is_archived,
+      updated_at: new Date().toISOString(),
+    };
+    db.investments[idx] = updated;
+    return updated;
+  });
+}
+
+export async function deleteInvestment(id: string): Promise<void> {
+  return mutateDb((db) => {
+    db.investments = db.investments.filter((i) => i.id !== id);
+    db.investmentMovements = db.investmentMovements.filter((m) => m.investment_id !== id);
+  });
+}
+
+export async function fetchInvestmentMovements(): Promise<InvestmentMovement[]> {
+  const db = await readDb();
+  return [...db.investmentMovements].sort((a, b) => {
+    if (a.date !== b.date) return b.date.localeCompare(a.date);
+    return b.created_at.localeCompare(a.created_at);
+  });
+}
+
+export async function createInvestmentMovement(
+  input: InvestmentMovementInsert,
+  options?: { syncBalance?: boolean }
+): Promise<InvestmentMovement> {
+  return mutateDb((db) => {
+    const syncBalance = options?.syncBalance !== false;
+    const nowIso = new Date().toISOString();
+    const amount = Number(input.amount);
+    const created: InvestmentMovement = {
+      id: generateUUID(),
+      investment_id: input.investment_id,
+      type: input.type,
+      amount,
+      date: input.date,
+      notes: input.notes?.trim() ? input.notes.trim() : null,
+      created_at: nowIso,
+    };
+    db.investmentMovements.push(created);
+
+    if (syncBalance) {
+      const idx = db.investments.findIndex((i) => i.id === input.investment_id);
+      if (idx >= 0) {
+        const current = Number(db.investments[idx].current_balance) || 0;
+        const next =
+          input.type === 'contribution'
+            ? Math.round((current + amount) * 100) / 100
+            : Math.max(0, Math.round((current - amount) * 100) / 100);
+        db.investments[idx] = {
+          ...db.investments[idx],
+          current_balance: next,
+          updated_at: nowIso,
+        };
+      }
+    }
+
+    return created;
+  });
+}
+
+export async function updateInvestmentMovement(
+  id: string,
+  patch: {
+    investment_id?: string;
+    type?: InvestmentMovementType;
+    amount?: number;
+    date?: string;
+    notes?: string | null;
+  }
+): Promise<InvestmentMovement> {
+  return mutateDb((db) => {
+    const idx = db.investmentMovements.findIndex((m) => m.id === id);
+    if (idx < 0) throw new Error('Movimentação não encontrada.');
+    const current = db.investmentMovements[idx];
+    const updated: InvestmentMovement = {
+      ...current,
+      investment_id:
+        patch.investment_id !== undefined ? patch.investment_id : current.investment_id,
+      type: patch.type !== undefined ? patch.type : current.type,
+      amount: patch.amount !== undefined ? Number(patch.amount) : current.amount,
+      date: patch.date !== undefined ? patch.date : current.date,
+      notes:
+        patch.notes !== undefined
+          ? patch.notes?.trim()
+            ? patch.notes.trim()
+            : null
+          : current.notes,
+    };
+    db.investmentMovements[idx] = updated;
+    return updated;
+  });
+}
+
+export async function deleteInvestmentMovement(
+  id: string,
+  options?: { revertBalance?: boolean }
+): Promise<void> {
+  return mutateDb((db) => {
+    const target = db.investmentMovements.find((m) => m.id === id);
+    db.investmentMovements = db.investmentMovements.filter((m) => m.id !== id);
+    if (options?.revertBalance && target) {
+      const idx = db.investments.findIndex((i) => i.id === target.investment_id);
+      if (idx >= 0) {
+        const current = Number(db.investments[idx].current_balance) || 0;
+        const next =
+          target.type === 'contribution'
+            ? Math.max(0, Math.round((current - Number(target.amount)) * 100) / 100)
+            : Math.round((current + Number(target.amount)) * 100) / 100;
+        db.investments[idx] = {
+          ...db.investments[idx],
+          current_balance: next,
+          updated_at: new Date().toISOString(),
+        };
+      }
+    }
+  });
+}
+
 export async function fetchAllDataForExport(): Promise<LocalDatabaseState> {
   const db = await readDb();
   return {
@@ -406,6 +598,8 @@ export async function fetchAllDataForExport(): Promise<LocalDatabaseState> {
     fixedExpensePayments: [...db.fixedExpensePayments].sort((a, b) =>
       a.month_key.localeCompare(b.month_key)
     ),
+    investments: [...db.investments].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+    investmentMovements: [...db.investmentMovements].sort((a, b) => a.date.localeCompare(b.date)),
   };
 }
 

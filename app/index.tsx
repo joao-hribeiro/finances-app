@@ -49,6 +49,8 @@ export default function DashboardScreen() {
     transactions,
     fixedExpenses,
     categoriesMap,
+    portfolioSummary,
+    periodInvestmentSummary,
     storageBackend,
     loading,
     refreshing,
@@ -104,6 +106,11 @@ export default function DashboardScreen() {
       : periodSummary.balance < 0
         ? colors.negative
         : colors.textPrimary;
+
+  const freeBalanceAfterInvestments =
+    Math.round((periodSummary.balance - periodInvestmentSummary.netInvested) * 100) / 100;
+  const showInvestmentStrip =
+    portfolioSummary.activeCount > 0 || periodInvestmentSummary.movementCount > 0;
 
   return (
     <ScrollView
@@ -291,6 +298,65 @@ export default function DashboardScreen() {
               </Text>
             </View>
           </View>
+
+          {/* Resumo separado de Investimentos (não contabilizado como gasto) */}
+          {showInvestmentStrip && (
+            <View style={styles.investmentCard}>
+              <View style={styles.cardHeader}>
+                <Text style={styles.cardTitle}>Investimentos no período</Text>
+                <Pressable
+                  onPress={() => router.replace('/investimentos')}
+                  style={({ pressed }) => [styles.cardLinkBtn, pressed && styles.pressedMuted]}
+                >
+                  <Text style={styles.cardLinkText}>Ver carteira</Text>
+                  <ArrowRight size={13} color={colors.textSecondary} strokeWidth={1.75} />
+                </Pressable>
+              </View>
+
+              <View style={[styles.investmentMetricsRow, isMobile && styles.investmentMetricsMobile]}>
+                <View style={styles.investmentMetric}>
+                  <Text style={styles.investmentMetricLabel}>Investido líquido</Text>
+                  <Text
+                    style={[
+                      styles.investmentMetricValue,
+                      tabularNumsStyle,
+                      periodInvestmentSummary.netInvested > 0 && { color: colors.investment },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {formatBRL(periodInvestmentSummary.netInvested)}
+                  </Text>
+                  {periodInvestmentSummary.redemptions > 0 && (
+                    <Text style={[styles.investmentMetricSub, tabularNumsStyle]}>
+                      {formatBRL(periodInvestmentSummary.contributions)} aport. / {formatBRL(periodInvestmentSummary.redemptions)} resg.
+                    </Text>
+                  )}
+                </View>
+
+                <View style={styles.investmentMetric}>
+                  <Text style={styles.investmentMetricLabel}>Saldo livre após aportes</Text>
+                  <Text
+                    style={[
+                      styles.investmentMetricValue,
+                      tabularNumsStyle,
+                      freeBalanceAfterInvestments > 0 && { color: colors.positive },
+                      freeBalanceAfterInvestments < 0 && { color: colors.negative },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {formatBRL(freeBalanceAfterInvestments)}
+                  </Text>
+                </View>
+
+                <View style={styles.investmentMetric}>
+                  <Text style={styles.investmentMetricLabel}>Patrimônio total</Text>
+                  <Text style={[styles.investmentMetricValue, tabularNumsStyle]} numberOfLines={1}>
+                    {formatBRL(portfolioSummary.totalBalance)}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          )}
 
           {/* Grid 2 colunas: Fixos vs Variáveis + Evolução mensal */}
           <View style={[styles.twoColGrid, isMobile && styles.columnStack]}>
@@ -583,6 +649,42 @@ const styles = StyleSheet.create({
   kpiValueMobile: {
     fontSize: 15,
     letterSpacing: -0.3,
+  },
+  investmentCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.lg,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    gap: 12,
+  },
+  investmentMetricsRow: {
+    flexDirection: 'row',
+    gap: 16,
+  },
+  investmentMetricsMobile: {
+    flexDirection: 'column',
+    gap: 10,
+  },
+  investmentMetric: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  investmentMetricLabel: {
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  investmentMetricValue: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: colors.textPrimary,
+    letterSpacing: -0.3,
+  },
+  investmentMetricSub: {
+    fontSize: 11,
+    color: colors.textMuted,
   },
   twoColGrid: {
     flexDirection: 'row',

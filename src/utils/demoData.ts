@@ -2,6 +2,8 @@ import type {
   Category,
   FixedExpense,
   FixedExpensePayment,
+  Investment,
+  InvestmentMovement,
   Transaction,
 } from '@/types/finance';
 import { amountToCents } from './currency';
@@ -19,6 +21,8 @@ export interface LocalDatabaseState {
   transactions: Transaction[];
   fixedExpenses: FixedExpense[];
   fixedExpensePayments: FixedExpensePayment[];
+  investments: Investment[];
+  investmentMovements: InvestmentMovement[];
 }
 
 const DEFAULT_CATEGORY_SPECS: {
@@ -62,6 +66,8 @@ export function createEmptyDatabase(): LocalDatabaseState {
     transactions: [],
     fixedExpenses: [],
     fixedExpensePayments: [],
+    investments: [],
+    investmentMovements: [],
   };
 }
 
@@ -353,10 +359,140 @@ export function createDemoDataset(baseMonthKey?: string): LocalDatabaseState {
     return b.created_at.localeCompare(a.created_at);
   });
 
+  const invCdbId = generateUUID();
+  const invTesouroId = generateUUID();
+  const invFiisId = generateUUID();
+  const invCreatedAt = `${shiftMonthKey(currentMonth, -3)}-01T10:00:00.000Z`;
+
+  const investments: Investment[] = [
+    {
+      id: invCdbId,
+      name: 'Reserva Nubank CDB 100% CDI',
+      category: 'fixed_income',
+      institution: 'Nubank',
+      current_balance: 8420.5,
+      notes: 'Liquidez diária',
+      is_archived: false,
+      created_at: invCreatedAt,
+      updated_at: nowIso,
+    },
+    {
+      id: invTesouroId,
+      name: 'Tesouro Selic 2029',
+      category: 'fixed_income',
+      institution: 'Tesouro Direto',
+      current_balance: 5280.15,
+      notes: 'Objetivo médio prazo',
+      is_archived: false,
+      created_at: invCreatedAt,
+      updated_at: nowIso,
+    },
+    {
+      id: invFiisId,
+      name: 'Carteira FIIs (HGLG11 / MXRF11)',
+      category: 'real_estate',
+      institution: 'BTG Pactual',
+      current_balance: 3145.8,
+      notes: 'Renda mensal em dividendos',
+      is_archived: false,
+      created_at: invCreatedAt,
+      updated_at: nowIso,
+    },
+  ];
+
+  const m2 = shiftMonthKey(currentMonth, -2);
+  const m1 = shiftMonthKey(currentMonth, -1);
+
+  const investmentMovements: InvestmentMovement[] = ([
+    {
+      id: generateUUID(),
+      investment_id: invCdbId,
+      type: 'contribution',
+      amount: 5500,
+      date: buildDateInMonth(m2, 5),
+      notes: 'Saldo inicial da reserva',
+      created_at: nowIso,
+    },
+    {
+      id: generateUUID(),
+      investment_id: invTesouroId,
+      type: 'contribution',
+      amount: 3500,
+      date: buildDateInMonth(m2, 12),
+      notes: null,
+      created_at: nowIso,
+    },
+    {
+      id: generateUUID(),
+      investment_id: invFiisId,
+      type: 'contribution',
+      amount: 1950,
+      date: buildDateInMonth(m2, 18),
+      notes: 'Primeiras cotas',
+      created_at: nowIso,
+    },
+    {
+      id: generateUUID(),
+      investment_id: invCdbId,
+      type: 'contribution',
+      amount: 1500,
+      date: buildDateInMonth(m1, 6),
+      notes: 'Aporte mensal',
+      created_at: nowIso,
+    },
+    {
+      id: generateUUID(),
+      investment_id: invTesouroId,
+      type: 'contribution',
+      amount: 1000,
+      date: buildDateInMonth(m1, 10),
+      notes: null,
+      created_at: nowIso,
+    },
+    {
+      id: generateUUID(),
+      investment_id: invFiisId,
+      type: 'contribution',
+      amount: 650,
+      date: buildDateInMonth(m1, 20),
+      notes: 'Reinvestimento',
+      created_at: nowIso,
+    },
+    {
+      id: generateUUID(),
+      investment_id: invCdbId,
+      type: 'contribution',
+      amount: 1200,
+      date: buildDateInMonth(currentMonth, 5),
+      notes: 'Aporte mensal',
+      created_at: nowIso,
+    },
+    {
+      id: generateUUID(),
+      investment_id: invTesouroId,
+      type: 'contribution',
+      amount: 600,
+      date: buildDateInMonth(currentMonth, 12),
+      notes: null,
+      created_at: nowIso,
+    },
+    {
+      id: generateUUID(),
+      investment_id: invFiisId,
+      type: 'contribution',
+      amount: 450,
+      date: buildDateInMonth(currentMonth, 15),
+      notes: 'Aporte FIIs',
+      created_at: nowIso,
+    },
+  ] as InvestmentMovement[]).sort((a, b) => b.date.localeCompare(a.date));
+
   return {
     categories,
     transactions,
     fixedExpenses,
     fixedExpensePayments,
+    investments,
+    investmentMovements,
   };
 }

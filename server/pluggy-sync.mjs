@@ -13,6 +13,8 @@ import {
   clearAuthCache,
   getItem,
   listAccounts,
+  listInvestments,
+  listInvestmentTransactions,
   listTransactions,
 } from './pluggy-client.mjs';
 
@@ -32,13 +34,210 @@ const BILL_PAYMENT_PATTERNS = [
   'pag fatura',
 ];
 
-const INTERNAL_TRANSFER_PATTERNS = [
-  'aplicacao rdb',
+const INVESTMENT_REDEMPTION_PATTERNS = [
   'resgate rdb',
-  'dinheiro guardado',
-  'guardar dinheiro',
   'resgate dinheiro guardado',
+  'resgate caixinha',
+  'resgate cdb',
+  'resgate lci',
+  'resgate lca',
+  'resgate tesouro',
+  'resgate fundo',
+  'resgate investimento',
+  'resgate aplicacao',
+  'resgate',
+  'venda de cota',
+  'venda acoes',
+  'venda de acoes',
+];
+
+const INVESTMENT_CONTRIBUTION_PATTERNS = [
+  'aplicacao rdb',
+  'guardar dinheiro',
+  'dinheiro guardado',
   'caixinha',
+  'aplicacao cdb',
+  'aplicacao lci',
+  'aplicacao lca',
+  'aplicacao fundo',
+  'aplicacao financeira',
+  'aplicacao tesouro',
+  'aporte',
+  'investimento',
+  'investimentos',
+  'tesouro direto',
+  'tesouro selic',
+  'tesouro ipca',
+  'tesouro prefixado',
+  'compra de fii',
+  'compra de acoes',
+  'compra de cota',
+  'nuinvest',
+  'rico investimentos',
+  'xp investimentos',
+  'btg pactual',
+  'clear corretora',
+  'orama',
+  'avenue',
+  'modalmais',
+  'easynvest',
+];
+
+const INVESTMENT_TOKEN_REGEX = /\b(rdb|cdb|lci|lca|fii|fiis|cri|cra|debenture|debentures)\b/;
+
+const INVESTMENT_CATEGORY_PATTERNS = [
+  'investment',
+  'investments',
+  'investimento',
+  'investimentos',
+  'aplicacao',
+  'aplicacoes',
+];
+
+function extractPluggyExternalIdFromNotes(notes) {
+  if (typeof notes !== 'string') return null;
+  const match = notes.match(/\[(pluggy(?:-inv-tx|-inv-init|-inv)?:[^\]]+)\]/);
+  return match ? match[1] : null;
+}
+
+function mapPluggyInvestmentCategory(pluggyInv) {
+  const type = String(pluggyInv?.type || '').toUpperCase();
+  const subtype = String(pluggyInv?.subtype || '').toUpperCase();
+  const nameLower = stripAccentsLower(`${pluggyInv?.name || ''} ${pluggyInv?.code || ''}`);
+
+  if (
+    subtype.includes('REAL_ESTATE') ||
+    subtype.includes('FII') ||
+    /\b(fii|fiis|fundo imobiliario)\b/.test(nameLower)
+  ) {
+    return 'real_estate';
+  }
+  if (
+    subtype.includes('CRYPTO') ||
+    /\b(cripto|crypto|bitcoin|btc|ethereum|eth)\b/.test(nameLower)
+  ) {
+    return 'crypto';
+  }
+  if (
+    type === 'SECURITY' ||
+    subtype.includes('PENSION') ||
+    subtype.includes('RETIREMENT') ||
+    subtype.includes('PGBL') ||
+    subtype.includes('VGBL')
+  ) {
+    return 'pension';
+  }
+  if (
+    type === 'FIXED_INCOME' ||
+    type === 'COE' ||
+    ['CDB', 'RDB', 'LCI', 'LCA', 'CRI', 'CRA', 'DEBENTURES', 'TREASURY', 'TESOURO', 'SAVINGS', 'LC'].some(
+      (k) => subtype.includes(k)
+    )
+  ) {
+    return 'fixed_income';
+  }
+  if (
+    type === 'EQUITY' ||
+    type === 'ETF' ||
+    ['STOCK', 'BDR', 'ETF', 'DERIVATIVES', 'OPTION'].some((k) => subtype.includes(k))
+  ) {
+    return 'stocks';
+  }
+  if (type === 'MUTUAL_FUND' || subtype.includes('FUND')) {
+    return 'funds';
+  }
+  return 'other';
+}
+
+function formatPluggyInvestmentAssetName(pluggyInv) {
+  const rawName = String(pluggyInv?.name || '').trim();
+  const code = String(pluggyInv?.code || '').trim();
+  if (code && rawName) {
+    if (rawName.toUpperCase().includes(code.toUpperCase())) return rawName;
+    if (code.length <= 10) return `${code} - ${rawName}`;
+  }
+  return rawName || code || 'Investimento';
+}
+
+function buildPluggyInvestmentAssetNotes(pluggyInv) {
+  const parts = [];
+  if (pluggyInv.rate !== null && pluggyInv.rate !== undefined) {
+    const rateLabel = pluggyInv.rateType
+      ? `${pluggyInv.rate}% ${pluggyInv.rateType}`
+      : `${pluggyInv.rate}%`;
+    parts.push(rateLabel);
+  }
+  if (pluggyInv.dueDate) {
+    parts.push(`Venc. ${pluggyInv.dueDate}`);
+  }
+  parts.push(`[pluggy-inv:${pluggyInv.id}]`);
+  return parts.join(' · ');
+}
+
+function classifyInvestmentMovement(combinedNorm, rawCombinedLower, pluggyCategory, txType) {
+  const catLower = stripAccentsLower(pluggyCategory);
+  const matchesRedemptionText = INVESTMENT_REDEMPTION_PATTERNS.some(
+    (p) => combinedNorm.includes(p) || rawCombinedLower.includes(p)
+  );
+  const matchesContributionText =
+    INVESTMENT_CONTRIBUTION_PATTERNS.some(
+      (p) => combinedNorm.includes(p) || rawCombinedLower.includes(p)
+    ) ||
+    INVESTMENT_TOKEN_REGEX.test(combinedNorm) ||
+    INVESTMENT_TOKEN_REGEX.test(rawCombinedLower);
+  const matchesCategory = Boolean(
+    catLower && INVESTMENT_CATEGORY_PATTERNS.some((p) => catLower.includes(p))
+  );
+
+  if (!matchesRedemptionText && !matchesContributionText && !matchesCategory) {
+    return null;
+  }
+
+  let movementType = txType === 'income' ? 'redemption' : 'contribution';
+  if (matchesRedemptionText && !combinedNorm.includes('aplicacao')) {
+    movementType = 'redemption';
+  }
+
+  const haystack = `${combinedNorm} ${rawCombinedLower}`;
+  let category = 'fixed_income';
+  let assetName = 'Aplicações';
+
+  if (/\b(fii|fiis|fundo imobiliario)\b/.test(haystack)) {
+    category = 'real_estate';
+    assetName = 'FIIs';
+  } else if (/\b(acao|acoes|etf|bdr|bolsa|clear corretora)\b/.test(haystack)) {
+    category = 'stocks';
+    assetName = 'Ações';
+  } else if (/\b(cripto|crypto|bitcoin|btc|ethereum|eth)\b/.test(haystack)) {
+    category = 'crypto';
+    assetName = 'Criptomoedas';
+  } else if (/\b(previdencia|pgbl|vgbl)\b/.test(haystack)) {
+    category = 'pension';
+    assetName = 'Previdência';
+  } else if (/\b(tesouro direto|tesouro selic|tesouro ipca|tesouro prefixado|tesouro)\b/.test(haystack)) {
+    category = 'fixed_income';
+    assetName = 'Tesouro Direto';
+  } else if (/\b(caixinha|rdb|dinheiro guardado|guardar dinheiro)\b/.test(haystack)) {
+    category = 'fixed_income';
+    assetName = 'Caixinha / RDB';
+  } else if (/\b(cdb)\b/.test(haystack)) {
+    category = 'fixed_income';
+    assetName = 'CDB';
+  } else if (/\b(lci|lca)\b/.test(haystack)) {
+    category = 'fixed_income';
+    assetName = 'LCI / LCA';
+  } else if (/\b(fundo|multimercado)\b/.test(haystack)) {
+    category = 'funds';
+    assetName = 'Fundos';
+  } else if (matchesCategory && !matchesContributionText && !matchesRedemptionText) {
+    category = 'other';
+    assetName = 'Investimentos';
+  }
+
+  return { movementType, category, assetName };
+}
+
+const INTERNAL_TRANSFER_PATTERNS = [
   'transferencia entre contas proprias',
   'mesma titularidade',
   'conta propria',
@@ -470,16 +669,6 @@ function normalizePluggyTransaction(rawTx, account, config, ownTaxNumbers = new 
   const combinedNorm = normalizeText([rawDescription, merchantName, payerName].filter(Boolean).join(' '));
   const rawCombinedLower = stripAccentsLower([rawDescription, merchantName, payerName].filter(Boolean).join(' '));
 
-  if (config.ignoreCreditCardPayments && (isBillPayment(combinedNorm) || isBillPayment(rawCombinedLower))) {
-    return { skip: 'filtered' };
-  }
-  if (
-    config.ignoreInternalTransfers &&
-    (isInternalTransfer(combinedNorm, pluggyCategory) || isInternalTransfer(rawCombinedLower, pluggyCategory))
-  ) {
-    return { skip: 'filtered' };
-  }
-
   const accountType = String(account?.type || 'BANK').toUpperCase();
   const txTypeRaw = String(rawTx.type || '').toUpperCase();
   let type = 'expense';
@@ -498,6 +687,51 @@ function normalizePluggyTransaction(rawTx, account, config, ownTaxNumbers = new 
     } else {
       type = 'expense';
     }
+  }
+
+  if (config.ignoreCreditCardPayments && (isBillPayment(combinedNorm) || isBillPayment(rawCombinedLower))) {
+    return { skip: 'filtered' };
+  }
+
+  // Detecta aplicações e resgates de investimento em contas bancárias
+  // antes do filtro de transferência interna, para roteá-los para Investimentos.
+  if (accountType !== 'CREDIT') {
+    const investmentHit = classifyInvestmentMovement(
+      combinedNorm,
+      rawCombinedLower,
+      pluggyCategory,
+      type
+    );
+    if (investmentHit) {
+      const amount = round2(Math.abs(rawAmount));
+      if (!(amount > 0)) {
+        return { skip: 'invalid' };
+      }
+      return {
+        skip: null,
+        kind: 'investment',
+        externalId: `pluggy:${String(rawTx.id)}`,
+        accountId: String(account.id),
+        accountName: String(account?.marketingName || account?.name || 'Banco'),
+        amount,
+        date: dateIso,
+        movementType: investmentHit.movementType,
+        investmentCategory: investmentHit.category,
+        assetName: investmentHit.assetName,
+        title: cleanTransactionTitle(rawTx),
+        createdAt:
+          typeof rawTx.date === 'string' && !Number.isNaN(Date.parse(rawTx.date))
+            ? new Date(rawTx.date).toISOString()
+            : `${dateIso}T12:00:00.000Z`,
+      };
+    }
+  }
+
+  if (
+    config.ignoreInternalTransfers &&
+    (isInternalTransfer(combinedNorm, pluggyCategory) || isInternalTransfer(rawCombinedLower, pluggyCategory))
+  ) {
+    return { skip: 'filtered' };
   }
 
   const { payerDoc, receiverDoc, hasPaymentData } = extractCounterpartyDocs(rawTx);
@@ -622,10 +856,12 @@ export async function syncPluggyNow({
     });
 
     const accountMap = new Map();
+    const accountItemIdMap = new Map();
     for (const id of cfg.itemIds) {
       const itemAccounts = await listAccounts(apiKey, id, baseUrl);
       for (const acc of itemAccounts) {
         accountMap.set(acc.id, acc);
+        accountItemIdMap.set(acc.id, id);
       }
     }
     const accounts = [...accountMap.values()];
@@ -649,20 +885,185 @@ export async function syncPluggyNow({
         .filter((id) => typeof id === 'string' && id.length > 0)
     );
 
+    if (!Array.isArray(db.investments)) db.investments = [];
+    if (!Array.isArray(db.investmentMovements)) db.investmentMovements = [];
+
+    const existingInvestmentExtIds = new Set(
+      db.investmentMovements
+        .map((m) => extractPluggyExternalIdFromNotes(m.notes))
+        .filter(Boolean)
+    );
+
+    // 1. Sincroniza posições reais e movimentações via endpoint oficial /v2/investments
+    const itemsWithApiInvestments = new Set();
+    const apiMovementSignatures = new Set();
+    let syncedInvestmentAssets = 0;
+    let importedInvestments = 0;
+    let fetched = 0;
+    let skippedDuplicates = 0;
+    let skippedFiltered = 0;
+    let skippedInvalid = 0;
+
+    for (const itemId of cfg.itemIds) {
+      let pluggyInvestments = [];
+      try {
+        pluggyInvestments = await listInvestments(apiKey, itemId, { baseUrl });
+      } catch (invErr) {
+        warnings.push(
+          `Investimentos indisponíveis para o item ${itemId}: ${
+            invErr instanceof Error ? invErr.message : 'erro desconhecido'
+          }`
+        );
+        continue;
+      }
+
+      if (pluggyInvestments.length === 0) continue;
+      itemsWithApiInvestments.add(itemId);
+
+      for (const pInv of pluggyInvestments) {
+        const marker = `pluggy-inv:${pInv.id}`;
+        const displayName = formatPluggyInvestmentAssetName(pInv);
+        const mappedCategory = mapPluggyInvestmentCategory(pInv);
+        const normDisplay = normalizeText(displayName);
+
+        let asset = db.investments.find(
+          (i) => extractPluggyExternalIdFromNotes(i.notes) === marker
+        );
+        if (!asset) {
+          asset = db.investments.find(
+            (i) =>
+              !i.is_archived &&
+              !extractPluggyExternalIdFromNotes(i.notes) &&
+              normalizeText(i.name) === normDisplay
+          );
+        }
+
+        // Busca movimentações reais do ativo na Pluggy
+        const rawInvTxs = await listInvestmentTransactions(apiKey, pInv.id, {
+          from,
+          to,
+          baseUrl,
+        });
+
+        const isClosedEmpty =
+          pInv.status === 'TOTAL_WITHDRAWAL' &&
+          pInv.balance === 0 &&
+          rawInvTxs.length === 0;
+
+        if (!asset && isClosedEmpty) {
+          continue;
+        }
+
+        const nowIso = new Date().toISOString();
+        if (!asset) {
+          asset = {
+            id: crypto.randomUUID(),
+            name: displayName,
+            category: mappedCategory,
+            institution: pInv.institutionName || 'Instituição conectada',
+            current_balance: pInv.balance,
+            notes: buildPluggyInvestmentAssetNotes(pInv),
+            is_archived: false,
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          db.investments.push(asset);
+        } else {
+          asset.current_balance = pInv.balance;
+          if (!asset.institution && pInv.institutionName) {
+            asset.institution = pInv.institutionName;
+          }
+          if (asset.category === 'other' && mappedCategory !== 'other') {
+            asset.category = mappedCategory;
+          }
+          if (extractPluggyExternalIdFromNotes(asset.notes) !== marker) {
+            asset.notes = asset.notes
+              ? `${asset.notes} · [${marker}]`
+              : buildPluggyInvestmentAssetNotes(pInv);
+          }
+          asset.updated_at = nowIso;
+        }
+        syncedInvestmentAssets += 1;
+
+        let importedForThisAsset = 0;
+        for (const itx of rawInvTxs) {
+          if (!itx || itx.id === undefined || itx.id === null) continue;
+          const itxTypeRaw = String(itx.type || '').toUpperCase();
+          if (itxTypeRaw !== 'BUY' && itxTypeRaw !== 'SELL') continue;
+
+          const amountRaw = Number(itx.amount ?? itx.netAmount ?? itx.value);
+          const amount = round2(Math.abs(amountRaw));
+          if (!Number.isFinite(amount) || !(amount > 0)) continue;
+
+          const dateIso = String(itx.tradeDate || itx.date || '').slice(0, 10);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) continue;
+
+          const movType = itxTypeRaw === 'SELL' ? 'redemption' : 'contribution';
+          const extKey = `pluggy-inv-tx:${String(itx.id)}`;
+          apiMovementSignatures.add(`${dateIso}|${movType}|${amount.toFixed(2)}`);
+
+          if (existingInvestmentExtIds.has(extKey)) {
+            skippedDuplicates += 1;
+            continue;
+          }
+          existingInvestmentExtIds.add(extKey);
+
+          const desc = String(itx.description || '').trim() || (movType === 'contribution' ? 'Aplicação' : 'Resgate');
+          db.investmentMovements.push({
+            id: crypto.randomUUID(),
+            investment_id: asset.id,
+            type: movType,
+            amount,
+            date: dateIso,
+            notes: `${desc} · Pluggy [${extKey}]`,
+            created_at:
+              typeof itx.date === 'string' && !Number.isNaN(Date.parse(itx.date))
+                ? new Date(itx.date).toISOString()
+                : `${dateIso}T12:00:00.000Z`,
+          });
+          importedInvestments += 1;
+          importedForThisAsset += 1;
+        }
+
+        // Se a instituição não retornou histórico de transações do ativo mas informou o valor original aplicado,
+        // registra 1 aporte inicial (sem alterar o saldo real) para calcular o rendimento corretamente.
+        const hasAnyMovement = db.investmentMovements.some((m) => m.investment_id === asset.id);
+        const initKey = `pluggy-inv-init:${pInv.id}`;
+        if (
+          importedForThisAsset === 0 &&
+          !hasAnyMovement &&
+          pInv.amountOriginal !== null &&
+          pInv.amountOriginal > 0 &&
+          !existingInvestmentExtIds.has(initKey)
+        ) {
+          const initDate = pInv.issueDate || to;
+          existingInvestmentExtIds.add(initKey);
+          db.investmentMovements.push({
+            id: crypto.randomUUID(),
+            investment_id: asset.id,
+            type: 'contribution',
+            amount: pInv.amountOriginal,
+            date: initDate,
+            notes: `Valor aplicado inicial · Pluggy [${initKey}]`,
+            created_at: `${initDate}T12:00:00.000Z`,
+          });
+          importedInvestments += 1;
+        }
+      }
+    }
+
     const ownTaxNumbers = new Set(
       accounts
         .map((acc) => extractFullDocumentDigits(acc.taxNumber))
         .filter(Boolean)
     );
 
-    let fetched = 0;
-    let skippedDuplicates = 0;
-    let skippedFiltered = 0;
-    let skippedInvalid = 0;
     const normalizedPool = [];
+    const investmentCandidates = [];
     const seenExternalInPool = new Set();
 
     for (const account of targetAccounts) {
+      const accountItemId = accountItemIdMap.get(account.id);
       const rawTxs = await listTransactions(apiKey, account.id, { from, to, baseUrl });
       fetched += rawTxs.length;
 
@@ -674,6 +1075,29 @@ export async function syncPluggyNow({
         }
         if (normalized.skip === 'filtered') {
           skippedFiltered += 1;
+          continue;
+        }
+        if (normalized.kind === 'investment') {
+          const sig = `${normalized.date}|${normalized.movementType}|${normalized.amount.toFixed(2)}`;
+          // Se a instituição já expôs posições reais em /v2/investments ou se a mesma operação já veio da API de investimentos,
+          // apenas filtramos a linha do extrato bancário para não virar gasto nem duplicar o aporte.
+          if (
+            (accountItemId && itemsWithApiInvestments.has(accountItemId)) ||
+            apiMovementSignatures.has(sig)
+          ) {
+            skippedFiltered += 1;
+            continue;
+          }
+          if (
+            seenExternalInPool.has(normalized.externalId) ||
+            existingInvestmentExtIds.has(normalized.externalId)
+          ) {
+            skippedDuplicates += 1;
+            continue;
+          }
+          seenExternalInPool.add(normalized.externalId);
+          existingInvestmentExtIds.add(normalized.externalId);
+          investmentCandidates.push(normalized);
           continue;
         }
         if (seenExternalInPool.has(normalized.externalId)) {
@@ -783,11 +1207,71 @@ export async function syncPluggyNow({
       imported = createdRows.length;
     }
 
+    if (investmentCandidates.length > 0) {
+      // Ordena cronologicamente para manter o saldo incremental consistente
+      investmentCandidates.sort((a, b) =>
+        a.date !== b.date
+          ? a.date.localeCompare(b.date)
+          : a.createdAt.localeCompare(b.createdAt)
+      );
+
+      for (const invCand of investmentCandidates) {
+        const targetNormName = normalizeText(invCand.assetName);
+        let asset = db.investments.find(
+          (i) => !i.is_archived && normalizeText(i.name) === targetNormName
+        );
+        if (!asset) {
+          const nowIso = new Date().toISOString();
+          asset = {
+            id: crypto.randomUUID(),
+            name: invCand.assetName,
+            category: invCand.investmentCategory,
+            institution: invCand.accountName || 'Banco',
+            current_balance: 0,
+            notes: 'Criado automaticamente pela sincronização Pluggy',
+            is_archived: false,
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          db.investments.push(asset);
+        }
+
+        const movement = {
+          id: crypto.randomUUID(),
+          investment_id: asset.id,
+          type: invCand.movementType,
+          amount: invCand.amount,
+          date: invCand.date,
+          notes: `${invCand.title} · Auto [${invCand.externalId}]`,
+          created_at: invCand.createdAt,
+        };
+        db.investmentMovements.push(movement);
+
+        const currentBal = Number(asset.current_balance) || 0;
+        asset.current_balance =
+          invCand.movementType === 'contribution'
+            ? round2(currentBal + invCand.amount)
+            : Math.max(0, round2(currentBal - invCand.amount));
+        asset.updated_at = new Date().toISOString();
+        importedInvestments += 1;
+      }
+    }
+
+    if (importedInvestments > 0) {
+      db.investmentMovements.sort((a, b) =>
+        a.date !== b.date
+          ? b.date.localeCompare(a.date)
+          : b.created_at.localeCompare(a.created_at)
+      );
+    }
+
     const syncedAt = new Date().toISOString();
     const summary = {
       ok: true,
       fetched,
       imported,
+      importedInvestments,
+      syncedInvestmentAssets,
       skippedDuplicates,
       skippedFiltered,
       skippedInvalid,

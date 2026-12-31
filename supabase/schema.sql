@@ -102,6 +102,30 @@ create table if not exists public.fixed_expense_payments (
   constraint fixed_expense_payments_unique_month unique (fixed_expense_id, month_key)
 );
 
+create table if not exists public.investments (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  category text not null check (
+    category in ('fixed_income', 'stocks', 'real_estate', 'funds', 'crypto', 'pension', 'other')
+  ),
+  institution text,
+  current_balance numeric(12, 2) not null default 0 check (current_balance >= 0),
+  notes text,
+  is_archived boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.investment_movements (
+  id uuid primary key default gen_random_uuid(),
+  investment_id uuid not null references public.investments(id) on delete cascade,
+  type text not null check (type in ('contribution', 'redemption')),
+  amount numeric(12, 2) not null check (amount > 0),
+  date date not null,
+  notes text,
+  created_at timestamptz not null default now()
+);
+
 -- -----------------------------------------------------------------------------
 -- 2. Índices (Foreign Keys e consultas frequentes)
 -- -----------------------------------------------------------------------------
@@ -129,6 +153,15 @@ create index if not exists idx_fixed_expenses_active_due
 create index if not exists idx_fixed_expense_payments_month_key
   on public.fixed_expense_payments (month_key);
 
+create index if not exists idx_investments_archived_name
+  on public.investments (is_archived, name);
+
+create index if not exists idx_investment_movements_investment_id
+  on public.investment_movements (investment_id);
+
+create index if not exists idx_investment_movements_date
+  on public.investment_movements (date desc);
+
 -- -----------------------------------------------------------------------------
 -- 3. Permissões da Data API e RLS permissivo (uso pessoal sem login)
 -- -----------------------------------------------------------------------------
@@ -139,13 +172,17 @@ grant select, insert, update, delete on
   public.categories,
   public.transactions,
   public.fixed_expenses,
-  public.fixed_expense_payments
+  public.fixed_expense_payments,
+  public.investments,
+  public.investment_movements
 to anon, authenticated;
 
 alter table public.categories enable row level security;
 alter table public.transactions enable row level security;
 alter table public.fixed_expenses enable row level security;
 alter table public.fixed_expense_payments enable row level security;
+alter table public.investments enable row level security;
+alter table public.investment_movements enable row level security;
 
 drop policy if exists "personal_app_full_access_categories" on public.categories;
 create policy "personal_app_full_access_categories"
@@ -179,6 +216,22 @@ create policy "personal_app_full_access_fixed_expense_payments"
   using (true)
   with check (true);
 
+drop policy if exists "personal_app_full_access_investments" on public.investments;
+create policy "personal_app_full_access_investments"
+  on public.investments
+  for all
+  to anon, authenticated
+  using (true)
+  with check (true);
+
+drop policy if exists "personal_app_full_access_investment_movements" on public.investment_movements;
+create policy "personal_app_full_access_investment_movements"
+  on public.investment_movements
+  for all
+  to anon, authenticated
+  using (true)
+  with check (true);
+
 -- -----------------------------------------------------------------------------
 -- 4. Realtime (sincronização em tempo real entre celular e computador)
 -- -----------------------------------------------------------------------------
@@ -190,7 +243,9 @@ declare
     'categories',
     'transactions',
     'fixed_expenses',
-    'fixed_expense_payments'
+    'fixed_expense_payments',
+    'investments',
+    'investment_movements'
   ];
 begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then

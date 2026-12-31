@@ -9,7 +9,16 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Copy, Pencil, Search, SlidersHorizontal, Trash2, X } from 'lucide-react-native';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Copy,
+  Pencil,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react-native';
 import { CategoryIcon } from '@/components/CategoryIcon';
 import { ConfirmModal, type ConfirmAction } from '@/components/ConfirmModal';
 import {
@@ -20,20 +29,27 @@ import {
   TYPE_FILTER_OPTIONS,
   type ExtratoViewSettings,
 } from '@/components/ExtratoFiltersModal';
+import { InvestmentMovementModal } from '@/components/InvestmentMovementModal';
 import { PeriodFilter } from '@/components/PeriodFilter';
 import { RepeatIncomeModal } from '@/components/RepeatIncomeModal';
 import { useFinance } from '@/hooks/useFinance';
 import { useResponsive } from '@/hooks/useResponsive';
 import {
   deleteInstallmentSeries,
+  deleteInvestmentMovement,
   deleteTransaction,
 } from '@/services/financeService';
 import { colors, radii, tabularNumsStyle, webNoOutline } from '@/theme/tokens';
-import type { Transaction } from '@/types/finance';
+import type { InvestmentMovement, Transaction } from '@/types/finance';
 import { hexWithAlpha, resolveCategoryColor } from '@/utils/categoryColors';
 import { formatBRL } from '@/utils/currency';
 import { formatDateHeaderPt } from '@/utils/dates';
 import { formatTransactionDisplayTitle } from '@/utils/installments';
+import { getInvestmentCategoryMeta } from '@/utils/investments';
+
+type ExtratoItem =
+  | { kind: 'transaction'; id: string; date: string; amount: number; tx: Transaction }
+  | { kind: 'investment'; id: string; date: string; amount: number; movement: InvestmentMovement };
 
 export default function ExtratoScreen() {
   const { isMobile, isDesktop } = useResponsive();
@@ -44,6 +60,8 @@ export default function ExtratoScreen() {
     shiftPeriod,
     resetToCurrentMonth,
     periodTransactions,
+    periodInvestmentMovements,
+    investmentsMap,
     categories,
     categoriesMap,
     loading,
@@ -60,6 +78,8 @@ export default function ExtratoScreen() {
   const [repeatModalVisible, setRepeatModalVisible] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
+  const [deleteInvTarget, setDeleteInvTarget] = useState<InvestmentMovement | null>(null);
+  const [editingInvMovement, setEditingInvMovement] = useState<InvestmentMovement | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -68,41 +88,86 @@ export default function ExtratoScreen() {
     return categories.filter((cat) => usedIds.has(cat.id) || !cat.is_archived);
   }, [categories, periodTransactions]);
 
-  const filteredTransactions = useMemo(() => {
+  const filteredItems = useMemo<ExtratoItem[]>(() => {
     const query = search.trim().toLowerCase();
     const { typeFilter, selectedCategoryIds, sortBy } = viewSettings;
     const categorySet =
       selectedCategoryIds.length > 0 ? new Set(selectedCategoryIds) : null;
 
-    const filtered = periodTransactions.filter((tx) => {
-      if (typeFilter === 'eventual' && (tx.type !== 'expense' || tx.is_installment)) {
-        return false;
-      }
-      if (typeFilter === 'installment' && !tx.is_installment) {
-        return false;
-      }
-      if (typeFilter === 'income' && tx.type !== 'income') {
-        return false;
-      }
-      if (categorySet && !categorySet.has(tx.category_id)) {
-        return false;
-      }
-      if (query) {
-        const displayTitle = formatTransactionDisplayTitle(tx).toLowerCase();
-        const catName = (categoriesMap.get(tx.category_id)?.name ?? '').toLowerCase();
-        const notes = (tx.notes ?? '').toLowerCase();
-        if (
-          !displayTitle.includes(query) &&
-          !catName.includes(query) &&
-          !notes.includes(query)
-        ) {
-          return false;
-        }
-      }
-      return true;
-    });
+    const txItems: ExtratoItem[] =
+      typeFilter === 'investment'
+        ? []
+        : periodTransactions
+            .filter((tx) => {
+              if (typeFilter === 'eventual' && (tx.type !== 'expense' || tx.is_installment)) {
+                return false;
+              }
+              if (typeFilter === 'installment' && !tx.is_installment) {
+                return false;
+              }
+              if (typeFilter === 'income' && tx.type !== 'income') {
+                return false;
+              }
+              if (categorySet && !categorySet.has(tx.category_id)) {
+                return false;
+              }
+              if (query) {
+                const displayTitle = formatTransactionDisplayTitle(tx).toLowerCase();
+                const catName = (categoriesMap.get(tx.category_id)?.name ?? '').toLowerCase();
+                const notes = (tx.notes ?? '').toLowerCase();
+                if (
+                  !displayTitle.includes(query) &&
+                  !catName.includes(query) &&
+                  !notes.includes(query)
+                ) {
+                  return false;
+                }
+              }
+              return true;
+            })
+            .map((tx) => ({
+              kind: 'transaction',
+              id: `tx-${tx.id}`,
+              date: tx.date,
+              amount: Number(tx.amount),
+              tx,
+            }));
 
-    return [...filtered].sort((a, b) => {
+    const invItems: ExtratoItem[] =
+      typeFilter === 'eventual' ||
+      typeFilter === 'installment' ||
+      typeFilter === 'income' ||
+      categorySet !== null
+        ? []
+        : periodInvestmentMovements
+            .filter((mov) => {
+              if (query) {
+                const inv = investmentsMap.get(mov.investment_id);
+                const invName = (inv?.name ?? '').toLowerCase();
+                const institution = (inv?.institution ?? '').toLowerCase();
+                const notes = (mov.notes ?? '').toLowerCase();
+                const kindLabel = mov.type === 'contribution' ? 'aporte' : 'resgate';
+                if (
+                  !invName.includes(query) &&
+                  !institution.includes(query) &&
+                  !notes.includes(query) &&
+                  !kindLabel.includes(query) &&
+                  !'investimento'.includes(query)
+                ) {
+                  return false;
+                }
+              }
+              return true;
+            })
+            .map((movement) => ({
+              kind: 'investment',
+              id: `inv-${movement.id}`,
+              date: movement.date,
+              amount: Number(movement.amount),
+              movement,
+            }));
+
+    return [...txItems, ...invItems].sort((a, b) => {
       if (sortBy === 'date_asc') {
         return a.date.localeCompare(b.date);
       }
@@ -114,26 +179,47 @@ export default function ExtratoScreen() {
       }
       return b.date.localeCompare(a.date);
     });
-  }, [periodTransactions, viewSettings, search, categoriesMap]);
+  }, [
+    periodTransactions,
+    periodInvestmentMovements,
+    investmentsMap,
+    viewSettings,
+    search,
+    categoriesMap,
+  ]);
 
   const groupedByDate = useMemo(() => {
-    const groups = new Map<string, Transaction[]>();
-    for (const tx of filteredTransactions) {
-      const key = tx.date.slice(0, 10);
+    const groups = new Map<string, ExtratoItem[]>();
+    for (const item of filteredItems) {
+      const key = item.date.slice(0, 10);
       const list = groups.get(key);
-      if (list) list.push(tx);
-      else groups.set(key, [tx]);
+      if (list) list.push(item);
+      else groups.set(key, [item]);
     }
     const direction = viewSettings.sortBy === 'date_asc' ? 1 : -1;
     return Array.from(groups.entries()).sort(([a], [b]) => direction * a.localeCompare(b));
-  }, [filteredTransactions, viewSettings.sortBy]);
+  }, [filteredItems, viewSettings.sortBy]);
 
   const filteredNetTotal = useMemo(() => {
-    return filteredTransactions.reduce(
-      (sum, tx) => sum + (tx.type === 'income' ? tx.amount : -tx.amount),
-      0
-    );
-  }, [filteredTransactions]);
+    return filteredItems.reduce((sum, item) => {
+      if (item.kind !== 'transaction') return sum;
+      return sum + (item.tx.type === 'income' ? item.tx.amount : -item.tx.amount);
+    }, 0);
+  }, [filteredItems]);
+
+  const filteredNetInvested = useMemo(() => {
+    return filteredItems.reduce((sum, item) => {
+      if (item.kind !== 'investment') return sum;
+      return (
+        sum + (item.movement.type === 'contribution' ? item.movement.amount : -item.movement.amount)
+      );
+    }, 0);
+  }, [filteredItems]);
+
+  const filteredInvestmentCount = useMemo(
+    () => filteredItems.filter((i) => i.kind === 'investment').length,
+    [filteredItems]
+  );
 
   const handleDeleteSingle = async () => {
     if (!deleteTarget) return;
@@ -160,6 +246,23 @@ export default function ExtratoScreen() {
       setDeleteTarget(null);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Erro ao excluir série.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleDeleteInvestmentMovement = async (revertBalance: boolean) => {
+    if (!deleteInvTarget) return;
+    setDeleting(true);
+    setActionError(null);
+    try {
+      await deleteInvestmentMovement(deleteInvTarget.id, { revertBalance });
+      await refreshAll({ silent: true });
+      setDeleteInvTarget(null);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Erro ao excluir movimentação.'
+      );
     } finally {
       setDeleting(false);
     }
@@ -216,12 +319,115 @@ export default function ExtratoScreen() {
     });
   };
 
-  const renderTransactionRow = (tx: Transaction, idx: number) => {
+  const renderExtratoItem = (item: ExtratoItem, idx: number) => {
+    if (item.kind === 'investment') {
+      const mov = item.movement;
+      const inv = investmentsMap.get(mov.investment_id);
+      const meta = getInvestmentCategoryMeta(inv?.category);
+      const isContribution = mov.type === 'contribution';
+      return (
+        <View key={item.id} style={[styles.txRow, idx > 0 && styles.txRowBorder]}>
+          <View
+            style={[
+              styles.txIcon,
+              {
+                backgroundColor: isContribution
+                  ? colors.investmentBg
+                  : colors.warningBg,
+              },
+            ]}
+          >
+            {isContribution ? (
+              <ArrowUpRight size={16} color={colors.investment} strokeWidth={2} />
+            ) : (
+              <ArrowDownLeft size={16} color={colors.warning} strokeWidth={2} />
+            )}
+          </View>
+
+          <View style={styles.txBody}>
+            <Text style={styles.txTitle} numberOfLines={1}>
+              {inv?.name ?? 'Ativo removido'}
+            </Text>
+            <View style={styles.txMetaRow}>
+              <Text style={styles.txMetaText} numberOfLines={1}>
+                {meta.shortLabel}
+              </Text>
+              {!viewSettings.groupByDate && (
+                <Text style={styles.txDateInline}>
+                  · {formatDateHeaderPt(mov.date.slice(0, 10))}
+                </Text>
+              )}
+              <View
+                style={[
+                  styles.tag,
+                  isContribution ? styles.tagContribution : styles.tagRedemption,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.tagText,
+                    { color: isContribution ? colors.investment : colors.warning },
+                  ]}
+                >
+                  {isContribution ? 'Aporte' : 'Resgate'}
+                </Text>
+              </View>
+            </View>
+            {viewSettings.showNotes && mov.notes ? (
+              <Text style={styles.txNotes} numberOfLines={1}>
+                {mov.notes}
+              </Text>
+            ) : null}
+          </View>
+
+          <View style={styles.txRight}>
+            <Text
+              style={[
+                styles.txAmount,
+                tabularNumsStyle,
+                { color: isContribution ? colors.investment : colors.warning },
+              ]}
+            >
+              {formatBRL(mov.amount)}
+            </Text>
+            <View style={styles.txActions}>
+              <Pressable
+                accessibilityLabel="Editar movimentação de investimento"
+                hitSlop={6}
+                onPress={() => setEditingInvMovement(mov)}
+                style={({ pressed }) => [
+                  styles.iconActionBtn,
+                  pressed && styles.pressedMuted,
+                ]}
+              >
+                <Pencil size={14} color={colors.textSecondary} strokeWidth={1.75} />
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Excluir movimentação de investimento"
+                hitSlop={6}
+                onPress={() => {
+                  setActionError(null);
+                  setDeleteInvTarget(mov);
+                }}
+                style={({ pressed }) => [
+                  styles.iconActionBtn,
+                  pressed && styles.pressedMuted,
+                ]}
+              >
+                <Trash2 size={14} color={colors.textSecondary} strokeWidth={1.75} />
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      );
+    }
+
+    const tx = item.tx;
     const cat = categoriesMap.get(tx.category_id);
     const catColor = resolveCategoryColor(cat);
     const isIncome = tx.type === 'income';
     return (
-      <View key={tx.id} style={[styles.txRow, idx > 0 && styles.txRowBorder]}>
+      <View key={item.id} style={[styles.txRow, idx > 0 && styles.txRowBorder]}>
         <View
           style={[
             styles.txIcon,
@@ -517,20 +723,33 @@ export default function ExtratoScreen() {
         {/* Resumo do filtro */}
         <View style={styles.filterSummaryRow}>
           <Text style={[styles.filterSummaryText, tabularNumsStyle]}>
-            {filteredTransactions.length}{' '}
-            {filteredTransactions.length === 1 ? 'lançamento' : 'lançamentos'}
+            {filteredItems.length}{' '}
+            {filteredItems.length === 1 ? 'lançamento' : 'lançamentos'}
           </Text>
           <View style={styles.filterSummaryRight}>
-            <Text
-              style={[
-                styles.filterSummaryTotal,
-                tabularNumsStyle,
-                filteredNetTotal > 0 && { color: colors.positive },
-                filteredNetTotal < 0 && { color: colors.negative },
-              ]}
-            >
-              Líquido {formatBRL(filteredNetTotal, { showSign: true })}
-            </Text>
+            {viewSettings.typeFilter !== 'investment' && (
+              <Text
+                style={[
+                  styles.filterSummaryTotal,
+                  tabularNumsStyle,
+                  filteredNetTotal > 0 && { color: colors.positive },
+                  filteredNetTotal < 0 && { color: colors.negative },
+                ]}
+              >
+                Líquido {formatBRL(filteredNetTotal, { showSign: true })}
+              </Text>
+            )}
+            {filteredInvestmentCount > 0 && (
+              <Text
+                style={[
+                  styles.filterSummaryTotal,
+                  tabularNumsStyle,
+                  { color: colors.investment },
+                ]}
+              >
+                Investido {formatBRL(filteredNetInvested)}
+              </Text>
+            )}
             {hasActiveFilters && (
               <Pressable onPress={resetAllFilters}>
                 <Text style={styles.clearLink}>Limpar</Text>
@@ -552,7 +771,7 @@ export default function ExtratoScreen() {
           <ActivityIndicator size="small" color={colors.textPrimary} />
           <Text style={styles.emptyText}>Carregando extrato...</Text>
         </View>
-      ) : filteredTransactions.length === 0 ? (
+      ) : filteredItems.length === 0 ? (
         <View style={styles.emptyCard}>
           <Text style={styles.emptyTitle}>Nenhum lançamento encontrado</Text>
           <Text style={styles.emptyText}>
@@ -567,14 +786,14 @@ export default function ExtratoScreen() {
             <View key={dateKey} style={styles.dayGroup}>
               <Text style={styles.dayHeader}>{formatDateHeaderPt(dateKey)}</Text>
               <View style={styles.dayCard}>
-                {items.map((tx, idx) => renderTransactionRow(tx, idx))}
+                {items.map((item, idx) => renderExtratoItem(item, idx))}
               </View>
             </View>
           ))}
         </View>
       ) : (
         <View style={styles.dayCard}>
-          {filteredTransactions.map((tx, idx) => renderTransactionRow(tx, idx))}
+          {filteredItems.map((item, idx) => renderExtratoItem(item, idx))}
         </View>
       )}
 
@@ -606,6 +825,43 @@ export default function ExtratoScreen() {
       <RepeatIncomeModal
         visible={repeatModalVisible}
         onClose={() => setRepeatModalVisible(false)}
+      />
+
+      <InvestmentMovementModal
+        visible={Boolean(editingInvMovement)}
+        editingMovement={editingInvMovement}
+        onClose={() => setEditingInvMovement(null)}
+      />
+
+      <ConfirmModal
+        visible={Boolean(deleteInvTarget)}
+        title="Excluir movimentação"
+        message={
+          deleteInvTarget
+            ? `Deseja excluir este ${deleteInvTarget.type === 'contribution' ? 'aporte' : 'resgate'} de ${formatBRL(deleteInvTarget.amount)}? Você pode reverter o ajuste no saldo atual do ativo.`
+            : ''
+        }
+        actions={[
+          {
+            label: 'Excluir e reverter saldo',
+            variant: 'destructive',
+            onPress: () => handleDeleteInvestmentMovement(true),
+          },
+          {
+            label: 'Excluir sem alterar saldo',
+            variant: 'secondary',
+            onPress: () => handleDeleteInvestmentMovement(false),
+          },
+          {
+            label: 'Cancelar',
+            variant: 'secondary',
+            onPress: () => setDeleteInvTarget(null),
+          },
+        ]}
+        loading={deleting}
+        onClose={() => {
+          if (!deleting) setDeleteInvTarget(null);
+        }}
       />
     </ScrollView>
   );
@@ -901,6 +1157,12 @@ const styles = StyleSheet.create({
   },
   tagIncome: {
     backgroundColor: colors.positiveBg,
+  },
+  tagContribution: {
+    backgroundColor: colors.investmentBg,
+  },
+  tagRedemption: {
+    backgroundColor: colors.warningBg,
   },
   tagText: {
     fontSize: 10,

@@ -410,9 +410,17 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
     const first = await syncPluggyNow({ db, dataDir: tempDir, baseUrl: pluggyBaseUrl });
     assert.equal(first.fetched, 6);
     assert.equal(first.imported, 4);
-    assert.equal(first.skippedFiltered, 2);
+    assert.equal(first.importedInvestments, 1);
+    assert.equal(first.skippedFiltered, 1);
     assert.equal(first.skippedDuplicates, 0);
     assert.equal(db.transactions.length, 4);
+    assert.equal(db.investments.length, 1);
+    assert.equal(db.investments[0].name, 'Caixinha / RDB');
+    assert.equal(db.investments[0].category, 'fixed_income');
+    assert.equal(db.investments[0].current_balance, 300);
+    assert.equal(db.investmentMovements.length, 1);
+    assert.equal(db.investmentMovements[0].type, 'contribution');
+    assert.equal(db.investmentMovements[0].amount, 300);
 
     const uber = db.transactions.find((t) => t.external_id === 'pluggy:tx-bank-1');
     assert.ok(uber);
@@ -441,11 +449,254 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
     assert.equal(xpto.classification_source, 'pluggy');
     assert.equal(xpto.category_id, findCatId(db.categories, 'Alimentação', 'expense'));
 
-    // 2ª sincronização deve ser 100% idempotente
+    // 2ª sincronização deve ser 100% idempotente (incluindo investimentos)
     const second = await syncPluggyNow({ db, dataDir: tempDir, baseUrl: pluggyBaseUrl });
     assert.equal(second.imported, 0);
-    assert.equal(second.skippedDuplicates, 4);
+    assert.equal(second.importedInvestments, 0);
+    assert.equal(second.skippedDuplicates, 5);
     assert.equal(db.transactions.length, 4);
+    assert.equal(db.investmentMovements.length, 1);
+    assert.equal(db.investments[0].current_balance, 300);
+  });
+
+  it('roteia aplicações e resgates (CDB, Tesouro, FIIs) para Investimentos sem criar despesa', async () => {
+    const invTempDir = makeTempDir('financeiro-pluggy-inv-');
+    const invServer = http.createServer((req, res) => {
+      const url = new URL(req.url || '/', 'http://127.0.0.1');
+      if (req.method === 'POST' && url.pathname === '/auth') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ apiKey: 'inv-api-key' }));
+        return;
+      }
+      if (url.pathname === '/accounts') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            results: [{ id: 'acc-1', type: 'BANK', name: 'Conta BTG', currencyCode: 'BRL' }],
+          })
+        );
+        return;
+      }
+      if (url.pathname === '/v2/transactions') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            results: [
+              { id: 'i1', date: '2026-12-01T10:00:00.000Z', description: 'Aplicação CDB Liquidez Diária', amount: -1000, type: 'DEBIT', status: 'POSTED' },
+              { id: 'i2', date: '2026-12-05T10:00:00.000Z', description: 'Resgate CDB Liquidez Diária', amount: 250, type: 'CREDIT', status: 'POSTED' },
+              { id: 'i3', date: '2026-12-10T10:00:00.000Z', description: 'Tesouro Selic 2029', amount: -500, type: 'DEBIT', status: 'POSTED' },
+              { id: 'i4', date: '2026-12-12T10:00:00.000Z', description: 'Compra de FII MXRF11', amount: -300, type: 'DEBIT', status: 'POSTED' },
+            ],
+            next: null,
+          })
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const invBaseUrl = await listenServer(invServer);
+    try {
+      savePluggyConfig(invTempDir, {
+        clientId: 'cid',
+        clientSecret: 'csec',
+        itemId: 'item-inv',
+        syncDays: 90,
+      });
+      const db = {
+        categories: makeCategories(),
+        transactions: [],
+        fixedExpenses: [],
+        fixedExpensePayments: [],
+        investments: [],
+        investmentMovements: [],
+      };
+      const res = await syncPluggyNow({ db, dataDir: invTempDir, baseUrl: invBaseUrl });
+      assert.equal(res.imported, 0);
+      assert.equal(res.importedInvestments, 4);
+      assert.equal(db.transactions.length, 0);
+      assert.equal(db.investmentMovements.length, 4);
+
+      const cdb = db.investments.find((i) => i.name === 'CDB');
+      assert.ok(cdb);
+      assert.equal(cdb.current_balance, 750);
+
+      const tesouro = db.investments.find((i) => i.name === 'Tesouro Direto');
+      assert.ok(tesouro);
+      assert.equal(tesouro.current_balance, 500);
+
+      const fiis = db.investments.find((i) => i.name === 'FIIs');
+      assert.ok(fiis);
+      assert.equal(fiis.category, 'real_estate');
+      assert.equal(fiis.current_balance, 300);
+    } finally {
+      await closeServer(invServer);
+      fs.rmSync(invTempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('puxa carteira real via /v2/investments e /v2/investments/{id}/transactions sem duplicar com extrato', async () => {
+    const apiTempDir = makeTempDir('financeiro-pluggy-inv-api-');
+    let cdbBalance = 5420.75;
+    const apiServer = http.createServer((req, res) => {
+      const url = new URL(req.url || '/', 'http://127.0.0.1');
+      if (req.method === 'POST' && url.pathname === '/auth') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ apiKey: 'inv-api-key' }));
+        return;
+      }
+      if (url.pathname === '/accounts') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            results: [{ id: 'acc-xp', type: 'BANK', name: 'Conta XP', currencyCode: 'BRL' }],
+          })
+        );
+        return;
+      }
+      if (url.pathname === '/v2/investments') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            results: [
+              {
+                id: 'pluggy-cdb-1',
+                itemId: 'item-api',
+                name: 'CDB Banco XP 110% CDI',
+                type: 'FIXED_INCOME',
+                subtype: 'CDB',
+                institution: { name: 'XP Investimentos' },
+                balance: cdbBalance,
+                amountOriginal: 5000,
+                rate: 110,
+                rateType: 'CDI',
+                dueDate: '2028-06-15T00:00:00.000Z',
+                status: 'ACTIVE',
+              },
+              {
+                id: 'pluggy-fii-1',
+                itemId: 'item-api',
+                name: 'Maxi Renda FII',
+                code: 'MXRF11',
+                type: 'EQUITY',
+                subtype: 'REAL_ESTATE_FUND',
+                institution: { name: 'XP Investimentos' },
+                balance: 2150.4,
+                amountOriginal: 2000,
+                issueDate: '2026-10-01T00:00:00.000Z',
+                status: 'ACTIVE',
+              },
+            ],
+            next: null,
+          })
+        );
+        return;
+      }
+      if (url.pathname === '/v2/investments/pluggy-cdb-1/transactions') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            results: [
+              {
+                id: 'invtx-1',
+                type: 'BUY',
+                amount: 5000,
+                tradeDate: '2026-12-01T10:00:00.000Z',
+                description: 'Aplicação CDB 110% CDI',
+              },
+              {
+                id: 'invtx-tax',
+                type: 'TAX',
+                amount: 12.5,
+                tradeDate: '2026-12-10T10:00:00.000Z',
+                description: 'IOF',
+              },
+            ],
+            next: null,
+          })
+        );
+        return;
+      }
+      if (url.pathname === '/v2/investments/pluggy-fii-1/transactions') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ results: [], next: null }));
+        return;
+      }
+      if (url.pathname === '/v2/transactions') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            results: [
+              // Esta linha do extrato corresponde à aplicação já vinda em /v2/investments:
+              // não deve virar despesa nem duplicar o aporte!
+              {
+                id: 'bank-tx-cdb',
+                date: '2026-12-01T10:00:00.000Z',
+                description: 'Aplicação CDB Banco XP',
+                amount: -5000,
+                type: 'DEBIT',
+                status: 'POSTED',
+              },
+            ],
+            next: null,
+          })
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const apiBaseUrl = await listenServer(apiServer);
+    try {
+      savePluggyConfig(apiTempDir, {
+        clientId: 'cid',
+        clientSecret: 'csec',
+        itemId: 'item-api',
+        syncDays: 90,
+      });
+      const db = {
+        categories: makeCategories(),
+        transactions: [],
+        fixedExpenses: [],
+        fixedExpensePayments: [],
+        investments: [],
+        investmentMovements: [],
+      };
+
+      const first = await syncPluggyNow({ db, dataDir: apiTempDir, baseUrl: apiBaseUrl });
+      assert.equal(first.imported, 0);
+      assert.equal(first.syncedInvestmentAssets, 2);
+      assert.equal(first.importedInvestments, 2); // 1 BUY do CDB + 1 aporte inicial do MXRF11
+      assert.equal(first.skippedFiltered, 1); // linha do extrato filtrada sem duplicar
+      assert.equal(db.transactions.length, 0);
+      assert.equal(db.investments.length, 2);
+      assert.equal(db.investmentMovements.length, 2);
+
+      const cdb = db.investments.find((i) => i.name === 'CDB Banco XP 110% CDI');
+      assert.ok(cdb);
+      assert.equal(cdb.category, 'fixed_income');
+      assert.equal(cdb.institution, 'XP Investimentos');
+      assert.equal(cdb.current_balance, 5420.75);
+
+      const fii = db.investments.find((i) => i.name === 'MXRF11 - Maxi Renda FII');
+      assert.ok(fii);
+      assert.equal(fii.category, 'real_estate');
+      assert.equal(fii.current_balance, 2150.4);
+
+      // 2ª sincronização com saldo rendido atualiza current_balance sem duplicar movimentos
+      cdbBalance = 5485.1;
+      const second = await syncPluggyNow({ db, dataDir: apiTempDir, baseUrl: apiBaseUrl });
+      assert.equal(second.syncedInvestmentAssets, 2);
+      assert.equal(second.importedInvestments, 0);
+      assert.equal(db.investments.length, 2);
+      assert.equal(db.investmentMovements.length, 2);
+      assert.equal(cdb.current_balance, 5485.1);
+    } finally {
+      await closeServer(apiServer);
+      fs.rmSync(apiTempDir, { recursive: true, force: true });
+    }
   });
 
   it('desconsidera movimentações entre contas próprias (par entre contas, mesmo CPF e categoria)', async () => {

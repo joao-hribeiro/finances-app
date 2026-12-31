@@ -4,6 +4,8 @@ import type {
   ExportScope,
   FixedExpense,
   FixedExpensePayment,
+  Investment,
+  InvestmentMovement,
   Transaction,
 } from '@/types/finance';
 
@@ -67,9 +69,13 @@ export interface JsonExportPayload {
   transactions: Transaction[];
   fixedExpenses: FixedExpense[];
   fixedExpensePayments: FixedExpensePayment[];
+  investments?: Investment[];
+  investmentMovements?: InvestmentMovement[];
 }
 
 export function buildJsonContent(payload: JsonExportPayload): string {
+  const investments = payload.investments ?? [];
+  const investmentMovements = payload.investmentMovements ?? [];
   const data = {
     exported_at: new Date().toISOString(),
     scope: payload.scope,
@@ -83,11 +89,15 @@ export function buildJsonContent(payload: JsonExportPayload): string {
       transactions_count: payload.transactions.length,
       fixed_expenses_count: payload.fixedExpenses.length,
       fixed_expense_payments_count: payload.fixedExpensePayments.length,
+      investments_count: investments.length,
+      investment_movements_count: investmentMovements.length,
     },
     categories: payload.categories,
     transactions: payload.transactions,
     fixed_expenses: payload.fixedExpenses,
     fixed_expense_payments: payload.fixedExpensePayments,
+    investments,
+    investment_movements: investmentMovements,
   };
   return JSON.stringify(data, null, 2);
 }

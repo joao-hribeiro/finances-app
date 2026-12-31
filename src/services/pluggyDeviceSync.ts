@@ -1,11 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   createInstallmentTransactions,
+  createInvestment,
+  createInvestmentMovement,
   fetchAllDataForExport,
+  updateInvestment,
   updateTransaction,
 } from '@/services/financeService';
 import type {
   ClassificationSource,
+  InvestmentCategory,
+  InvestmentMovementType,
   TransactionInsert,
   TransactionType,
 } from '@/types/finance';
@@ -50,13 +55,232 @@ const BILL_PAYMENT_PATTERNS = [
   'pag fatura',
 ];
 
-const INTERNAL_TRANSFER_PATTERNS = [
-  'aplicacao rdb',
+const INVESTMENT_REDEMPTION_PATTERNS = [
   'resgate rdb',
-  'dinheiro guardado',
-  'guardar dinheiro',
   'resgate dinheiro guardado',
+  'resgate caixinha',
+  'resgate cdb',
+  'resgate lci',
+  'resgate lca',
+  'resgate tesouro',
+  'resgate fundo',
+  'resgate investimento',
+  'resgate aplicacao',
+  'resgate',
+  'venda de cota',
+  'venda acoes',
+  'venda de acoes',
+];
+
+const INVESTMENT_CONTRIBUTION_PATTERNS = [
+  'aplicacao rdb',
+  'guardar dinheiro',
+  'dinheiro guardado',
   'caixinha',
+  'aplicacao cdb',
+  'aplicacao lci',
+  'aplicacao lca',
+  'aplicacao fundo',
+  'aplicacao financeira',
+  'aplicacao tesouro',
+  'aporte',
+  'investimento',
+  'investimentos',
+  'tesouro direto',
+  'tesouro selic',
+  'tesouro ipca',
+  'tesouro prefixado',
+  'compra de fii',
+  'compra de acoes',
+  'compra de cota',
+  'nuinvest',
+  'rico investimentos',
+  'xp investimentos',
+  'btg pactual',
+  'clear corretora',
+  'orama',
+  'avenue',
+  'modalmais',
+  'easynvest',
+];
+
+const INVESTMENT_TOKEN_REGEX = /\b(rdb|cdb|lci|lca|fii|fiis|cri|cra|debenture|debentures)\b/;
+
+const INVESTMENT_CATEGORY_PATTERNS = [
+  'investment',
+  'investments',
+  'investimento',
+  'investimentos',
+  'aplicacao',
+  'aplicacoes',
+];
+
+function extractPluggyExternalIdFromNotes(notes?: string | null): string | null {
+  if (typeof notes !== 'string') return null;
+  const match = notes.match(/\[(pluggy(?:-inv-tx|-inv-init|-inv)?:[^\]]+)\]/);
+  return match ? match[1] : null;
+}
+
+interface PluggyNormalizedInvestment {
+  id: string;
+  itemId: string;
+  name: string;
+  code: string | null;
+  type: string;
+  subtype: string | null;
+  institutionName: string | null;
+  balance: number;
+  amountOriginal: number | null;
+  rate: number | null;
+  rateType: string | null;
+  dueDate: string | null;
+  issueDate: string | null;
+  status: string;
+}
+
+function mapPluggyInvestmentCategory(pluggyInv: PluggyNormalizedInvestment): InvestmentCategory {
+  const type = pluggyInv.type.toUpperCase();
+  const subtype = (pluggyInv.subtype ?? '').toUpperCase();
+  const nameLower = stripAccentsLower(`${pluggyInv.name} ${pluggyInv.code ?? ''}`);
+
+  if (
+    subtype.includes('REAL_ESTATE') ||
+    subtype.includes('FII') ||
+    /\b(fii|fiis|fundo imobiliario)\b/.test(nameLower)
+  ) {
+    return 'real_estate';
+  }
+  if (
+    subtype.includes('CRYPTO') ||
+    /\b(cripto|crypto|bitcoin|btc|ethereum|eth)\b/.test(nameLower)
+  ) {
+    return 'crypto';
+  }
+  if (
+    type === 'SECURITY' ||
+    subtype.includes('PENSION') ||
+    subtype.includes('RETIREMENT') ||
+    subtype.includes('PGBL') ||
+    subtype.includes('VGBL')
+  ) {
+    return 'pension';
+  }
+  if (
+    type === 'FIXED_INCOME' ||
+    type === 'COE' ||
+    ['CDB', 'RDB', 'LCI', 'LCA', 'CRI', 'CRA', 'DEBENTURES', 'TREASURY', 'TESOURO', 'SAVINGS', 'LC'].some(
+      (k) => subtype.includes(k)
+    )
+  ) {
+    return 'fixed_income';
+  }
+  if (
+    type === 'EQUITY' ||
+    type === 'ETF' ||
+    ['STOCK', 'BDR', 'ETF', 'DERIVATIVES', 'OPTION'].some((k) => subtype.includes(k))
+  ) {
+    return 'stocks';
+  }
+  if (type === 'MUTUAL_FUND' || subtype.includes('FUND')) {
+    return 'funds';
+  }
+  return 'other';
+}
+
+function formatPluggyInvestmentAssetName(pluggyInv: PluggyNormalizedInvestment): string {
+  const rawName = pluggyInv.name.trim();
+  const code = (pluggyInv.code ?? '').trim();
+  if (code && rawName) {
+    if (rawName.toUpperCase().includes(code.toUpperCase())) return rawName;
+    if (code.length <= 10) return `${code} - ${rawName}`;
+  }
+  return rawName || code || 'Investimento';
+}
+
+function buildPluggyInvestmentAssetNotes(pluggyInv: PluggyNormalizedInvestment): string {
+  const parts: string[] = [];
+  if (pluggyInv.rate !== null) {
+    const rateLabel = pluggyInv.rateType
+      ? `${pluggyInv.rate}% ${pluggyInv.rateType}`
+      : `${pluggyInv.rate}%`;
+    parts.push(rateLabel);
+  }
+  if (pluggyInv.dueDate) {
+    parts.push(`Venc. ${pluggyInv.dueDate}`);
+  }
+  parts.push(`[pluggy-inv:${pluggyInv.id}]`);
+  return parts.join(' · ');
+}
+
+function classifyInvestmentMovement(
+  combinedNorm: string,
+  rawCombinedLower: string,
+  pluggyCategory: string,
+  txType: TransactionType
+): { movementType: InvestmentMovementType; category: InvestmentCategory; assetName: string } | null {
+  const catLower = stripAccentsLower(pluggyCategory);
+  const matchesRedemptionText = INVESTMENT_REDEMPTION_PATTERNS.some(
+    (p) => combinedNorm.includes(p) || rawCombinedLower.includes(p)
+  );
+  const matchesContributionText =
+    INVESTMENT_CONTRIBUTION_PATTERNS.some(
+      (p) => combinedNorm.includes(p) || rawCombinedLower.includes(p)
+    ) ||
+    INVESTMENT_TOKEN_REGEX.test(combinedNorm) ||
+    INVESTMENT_TOKEN_REGEX.test(rawCombinedLower);
+  const matchesCategory = Boolean(
+    catLower && INVESTMENT_CATEGORY_PATTERNS.some((p) => catLower.includes(p))
+  );
+
+  if (!matchesRedemptionText && !matchesContributionText && !matchesCategory) {
+    return null;
+  }
+
+  let movementType: InvestmentMovementType = txType === 'income' ? 'redemption' : 'contribution';
+  if (matchesRedemptionText && !combinedNorm.includes('aplicacao')) {
+    movementType = 'redemption';
+  }
+
+  const haystack = `${combinedNorm} ${rawCombinedLower}`;
+  let category: InvestmentCategory = 'fixed_income';
+  let assetName = 'Aplicações';
+
+  if (/\b(fii|fiis|fundo imobiliario)\b/.test(haystack)) {
+    category = 'real_estate';
+    assetName = 'FIIs';
+  } else if (/\b(acao|acoes|etf|bdr|bolsa|clear corretora)\b/.test(haystack)) {
+    category = 'stocks';
+    assetName = 'Ações';
+  } else if (/\b(cripto|crypto|bitcoin|btc|ethereum|eth)\b/.test(haystack)) {
+    category = 'crypto';
+    assetName = 'Criptomoedas';
+  } else if (/\b(previdencia|pgbl|vgbl)\b/.test(haystack)) {
+    category = 'pension';
+    assetName = 'Previdência';
+  } else if (/\b(tesouro direto|tesouro selic|tesouro ipca|tesouro prefixado|tesouro)\b/.test(haystack)) {
+    category = 'fixed_income';
+    assetName = 'Tesouro Direto';
+  } else if (/\b(caixinha|rdb|dinheiro guardado|guardar dinheiro)\b/.test(haystack)) {
+    category = 'fixed_income';
+    assetName = 'Caixinha / RDB';
+  } else if (/\b(cdb)\b/.test(haystack)) {
+    category = 'fixed_income';
+    assetName = 'CDB';
+  } else if (/\b(lci|lca)\b/.test(haystack)) {
+    category = 'fixed_income';
+    assetName = 'LCI / LCA';
+  } else if (/\b(fundo|multimercado)\b/.test(haystack)) {
+    category = 'funds';
+    assetName = 'Fundos';
+  } else if (matchesCategory && !matchesContributionText && !matchesRedemptionText) {
+    category = 'other';
+    assetName = 'Investimentos';
+  }
+
+  return { movementType, category, assetName };
+}
+
+const INTERNAL_TRANSFER_PATTERNS = [
   'transferencia entre contas proprias',
   'mesma titularidade',
   'conta propria',
@@ -592,13 +816,13 @@ async function fetchPluggyAccounts(
   });
 }
 
-function resolveNextUrl(nextValue: string): string | null {
+function resolveNextUrl(nextValue: string, fallbackPath = '/v2/transactions'): string | null {
   const next = nextValue.trim();
   if (!next) return null;
   if (next.startsWith('http://') || next.startsWith('https://')) return next;
-  if (next.startsWith('?')) return `${PLUGGY_BASE_URL}/v2/transactions${next}`;
+  if (next.startsWith('?')) return `${PLUGGY_BASE_URL}${fallbackPath}${next}`;
   if (next.startsWith('/')) return `${PLUGGY_BASE_URL}${next}`;
-  return `${PLUGGY_BASE_URL}/v2/transactions?${next}`;
+  return `${PLUGGY_BASE_URL}${fallbackPath}?${next}`;
 }
 
 async function fetchPluggyTransactionsLegacy(
@@ -679,7 +903,230 @@ async function fetchPluggyTransactions(
       : [];
     all.push(...batch);
     nextUrl =
-      typeof res.data?.next === 'string' ? resolveNextUrl(res.data.next) : null;
+      typeof res.data?.next === 'string'
+        ? resolveNextUrl(res.data.next, '/v2/transactions')
+        : null;
+  }
+
+  return all;
+}
+
+function normalizePluggyInvestment(
+  raw: Record<string, unknown>,
+  fallbackItemId: string
+): PluggyNormalizedInvestment {
+  const balanceRaw =
+    typeof raw.balance === 'number' && Number.isFinite(raw.balance)
+      ? raw.balance
+      : typeof raw.amount === 'number' && Number.isFinite(raw.amount)
+        ? raw.amount
+        : 0;
+  const amountOriginal =
+    typeof raw.amountOriginal === 'number' && Number.isFinite(raw.amountOriginal)
+      ? round2(raw.amountOriginal)
+      : null;
+  const institutionObj =
+    raw.institution && typeof raw.institution === 'object'
+      ? (raw.institution as { name?: unknown })
+      : null;
+  const instName =
+    (typeof institutionObj?.name === 'string' && institutionObj.name.trim()) ||
+    (typeof raw.issuer === 'string' && raw.issuer.trim()) ||
+    null;
+  const dueDate =
+    typeof raw.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw.dueDate)
+      ? raw.dueDate.slice(0, 10)
+      : null;
+  const issueDate =
+    typeof raw.issueDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw.issueDate)
+      ? raw.issueDate.slice(0, 10)
+      : typeof raw.date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw.date)
+        ? raw.date.slice(0, 10)
+        : null;
+
+  return {
+    id: String(raw.id),
+    itemId: String(raw.itemId || fallbackItemId),
+    name: String(raw.name || raw.code || 'Investimento').trim(),
+    code: typeof raw.code === 'string' && raw.code.trim() ? raw.code.trim() : null,
+    type: String(raw.type || 'OTHER').toUpperCase(),
+    subtype: typeof raw.subtype === 'string' ? raw.subtype.toUpperCase() : null,
+    institutionName: instName,
+    balance: Math.max(0, round2(balanceRaw)),
+    amountOriginal,
+    rate: typeof raw.rate === 'number' && Number.isFinite(raw.rate) ? raw.rate : null,
+    rateType: typeof raw.rateType === 'string' && raw.rateType.trim() ? raw.rateType.trim() : null,
+    dueDate,
+    issueDate,
+    status: String(raw.status || 'ACTIVE').toUpperCase(),
+  };
+}
+
+async function fetchPluggyInvestmentsLegacy(
+  apiKey: string,
+  itemId: string
+): Promise<PluggyNormalizedInvestment[]> {
+  const all: PluggyNormalizedInvestment[] = [];
+  let page = 1;
+  let totalPages = 1;
+
+  while (page <= totalPages && page <= MAX_PAGES) {
+    const params = new URLSearchParams({
+      itemId,
+      page: String(page),
+      pageSize: String(PAGE_SIZE),
+    });
+    const res = await fetchJson(`${PLUGGY_BASE_URL}/investments?${params.toString()}`, {
+      method: 'GET',
+      headers: { 'X-API-KEY': apiKey },
+    });
+    if (res.status === 404 || res.status === 403 || res.status === 405 || res.status === 501) {
+      return [];
+    }
+    if (!res.ok) {
+      throw new Error(extractErrorMsg(res.data, `Erro ao buscar investimentos (HTTP ${res.status}).`));
+    }
+    const batch = Array.isArray(res.data?.results) ? res.data.results : [];
+    for (const item of batch) {
+      if (item && typeof item === 'object') {
+        all.push(normalizePluggyInvestment(item as Record<string, unknown>, itemId));
+      }
+    }
+    const reported = Number(res.data?.totalPages);
+    totalPages = Number.isFinite(reported) && reported >= 1 ? reported : page;
+    page += 1;
+  }
+
+  return all;
+}
+
+async function fetchPluggyInvestments(
+  apiKey: string,
+  itemId: string
+): Promise<PluggyNormalizedInvestment[]> {
+  let nextUrl: string | null =
+    `${PLUGGY_BASE_URL}/v2/investments?itemId=${encodeURIComponent(itemId)}`;
+  const seen = new Set<string>();
+  const all: PluggyNormalizedInvestment[] = [];
+  let pages = 0;
+
+  while (nextUrl && pages < MAX_PAGES) {
+    if (seen.has(nextUrl)) break;
+    seen.add(nextUrl);
+    pages += 1;
+
+    const res = await fetchJson(nextUrl, {
+      method: 'GET',
+      headers: { 'X-API-KEY': apiKey },
+    });
+
+    if (pages === 1 && (res.status === 404 || res.status === 405 || res.status === 501)) {
+      return fetchPluggyInvestmentsLegacy(apiKey, itemId);
+    }
+    if (res.status === 403) {
+      return [];
+    }
+    if (!res.ok) {
+      throw new Error(extractErrorMsg(res.data, `Erro ao buscar investimentos (HTTP ${res.status}).`));
+    }
+
+    const batch = Array.isArray(res.data?.results) ? res.data.results : [];
+    for (const item of batch) {
+      if (item && typeof item === 'object') {
+        all.push(normalizePluggyInvestment(item as Record<string, unknown>, itemId));
+      }
+    }
+    nextUrl =
+      typeof res.data?.next === 'string'
+        ? resolveNextUrl(res.data.next, '/v2/investments')
+        : null;
+  }
+
+  return all;
+}
+
+async function fetchPluggyInvestmentTransactionsLegacy(
+  apiKey: string,
+  investmentId: string,
+  from: string,
+  to: string
+): Promise<Record<string, unknown>[]> {
+  const all: Record<string, unknown>[] = [];
+  let page = 1;
+  let totalPages = 1;
+
+  while (page <= totalPages && page <= MAX_PAGES) {
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: String(PAGE_SIZE),
+    });
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+
+    const res = await fetchJson(
+      `${PLUGGY_BASE_URL}/investments/${encodeURIComponent(investmentId)}/transactions?${params.toString()}`,
+      {
+        method: 'GET',
+        headers: { 'X-API-KEY': apiKey },
+      }
+    );
+    if (!res.ok) return [];
+    const batch = Array.isArray(res.data?.results) ? res.data.results : [];
+    for (const item of batch) {
+      if (item && typeof item === 'object') {
+        all.push(item as Record<string, unknown>);
+      }
+    }
+    const reported = Number(res.data?.totalPages);
+    totalPages = Number.isFinite(reported) && reported >= 1 ? reported : page;
+    page += 1;
+  }
+
+  return all;
+}
+
+async function fetchPluggyInvestmentTransactions(
+  apiKey: string,
+  investmentId: string,
+  from: string,
+  to: string
+): Promise<Record<string, unknown>[]> {
+  const pathBase = `/v2/investments/${encodeURIComponent(investmentId)}/transactions`;
+  const params = new URLSearchParams();
+  if (from) params.set('dateFrom', from);
+  if (to) params.set('dateTo', to);
+  const qs = params.toString();
+
+  let nextUrl: string | null = `${PLUGGY_BASE_URL}${pathBase}${qs ? `?${qs}` : ''}`;
+  const seen = new Set<string>();
+  const all: Record<string, unknown>[] = [];
+  let pages = 0;
+
+  while (nextUrl && pages < MAX_PAGES) {
+    if (seen.has(nextUrl)) break;
+    seen.add(nextUrl);
+    pages += 1;
+
+    const res = await fetchJson(nextUrl, {
+      method: 'GET',
+      headers: { 'X-API-KEY': apiKey },
+    });
+
+    if (pages === 1 && (res.status === 404 || res.status === 405 || res.status === 501)) {
+      return fetchPluggyInvestmentTransactionsLegacy(apiKey, investmentId, from, to);
+    }
+    if (!res.ok) return [];
+
+    const batch = Array.isArray(res.data?.results) ? res.data.results : [];
+    for (const item of batch) {
+      if (item && typeof item === 'object') {
+        all.push(item as Record<string, unknown>);
+      }
+    }
+    nextUrl =
+      typeof res.data?.next === 'string'
+        ? resolveNextUrl(res.data.next, pathBase)
+        : null;
   }
 
   return all;
@@ -756,10 +1203,12 @@ export async function syncPluggyOnDevice(options?: {
   try {
     const apiKey = await authenticateDevice(clientId, clientSecret);
     const accountMap = new Map<string, PluggyAccountSummary>();
+    const accountItemIdMap = new Map<string, string>();
     for (const id of itemIds) {
       const itemAccounts = await fetchPluggyAccounts(apiKey, id);
       for (const acc of itemAccounts) {
         accountMap.set(acc.id, acc);
+        accountItemIdMap.set(acc.id, id);
       }
     }
     const accounts = Array.from(accountMap.values());
@@ -783,6 +1232,11 @@ export async function syncPluggyOnDevice(options?: {
         .map((tx) => tx.external_id)
         .filter((id): id is string => typeof id === 'string' && id.length > 0)
     );
+    const existingInvestmentExtIds = new Set(
+      (dbData.investmentMovements ?? [])
+        .map((m) => extractPluggyExternalIdFromNotes(m.notes))
+        .filter((id): id is string => Boolean(id))
+    );
 
     const ignoreBill =
       cfg.ignoreCreditCardPayments !== undefined ? Boolean(cfg.ignoreCreditCardPayments) : true;
@@ -793,6 +1247,169 @@ export async function syncPluggyOnDevice(options?: {
     let skippedDuplicates = 0;
     let skippedFiltered = 0;
     let skippedInvalid = 0;
+    let syncedInvestmentAssets = 0;
+    let importedInvestments = 0;
+
+    // 1. Sincroniza posições reais via /v2/investments
+    const knownAssets = [...(dbData.investments ?? [])];
+    const movementAssetIds = new Set((dbData.investmentMovements ?? []).map((m) => m.investment_id));
+    const itemsWithApiInvestments = new Set<string>();
+    const apiMovementSignatures = new Set<string>();
+
+    for (const itemId of itemIds) {
+      let pluggyInvestments: PluggyNormalizedInvestment[] = [];
+      try {
+        pluggyInvestments = await fetchPluggyInvestments(apiKey, itemId);
+      } catch (invErr) {
+        warnings.push(
+          `Investimentos indisponíveis para o item ${itemId}: ${
+            invErr instanceof Error ? invErr.message : 'erro desconhecido'
+          }`
+        );
+        continue;
+      }
+
+      if (pluggyInvestments.length === 0) continue;
+      itemsWithApiInvestments.add(itemId);
+
+      for (const pInv of pluggyInvestments) {
+        const marker = `pluggy-inv:${pInv.id}`;
+        const displayName = formatPluggyInvestmentAssetName(pInv);
+        const mappedCategory = mapPluggyInvestmentCategory(pInv);
+        const normDisplay = normalizeText(displayName);
+
+        let asset = knownAssets.find(
+          (i) => extractPluggyExternalIdFromNotes(i.notes) === marker
+        );
+        if (!asset) {
+          asset = knownAssets.find(
+            (i) =>
+              !i.is_archived &&
+              !extractPluggyExternalIdFromNotes(i.notes) &&
+              normalizeText(i.name) === normDisplay
+          );
+        }
+
+        const rawInvTxs = await fetchPluggyInvestmentTransactions(apiKey, pInv.id, from, to);
+        const isClosedEmpty =
+          pInv.status === 'TOTAL_WITHDRAWAL' &&
+          pInv.balance === 0 &&
+          rawInvTxs.length === 0;
+
+        if (!asset && isClosedEmpty) {
+          continue;
+        }
+
+        if (!asset) {
+          asset = await createInvestment({
+            name: displayName,
+            category: mappedCategory,
+            institution: pInv.institutionName || 'Instituição conectada',
+            current_balance: pInv.balance,
+            notes: buildPluggyInvestmentAssetNotes(pInv),
+          });
+          knownAssets.push(asset);
+        } else {
+          const nextNotes =
+            extractPluggyExternalIdFromNotes(asset.notes) === marker
+              ? asset.notes
+              : asset.notes
+                ? `${asset.notes} · [${marker}]`
+                : buildPluggyInvestmentAssetNotes(pInv);
+          const updated = await updateInvestment(asset.id, {
+            current_balance: pInv.balance,
+            institution: asset.institution || pInv.institutionName || undefined,
+            category:
+              asset.category === 'other' && mappedCategory !== 'other'
+                ? mappedCategory
+                : undefined,
+            notes: nextNotes,
+          });
+          const idx = knownAssets.findIndex((a) => a.id === asset!.id);
+          if (idx >= 0) knownAssets[idx] = updated;
+          asset = updated;
+        }
+        syncedInvestmentAssets += 1;
+
+        let importedForThisAsset = 0;
+        for (const itx of rawInvTxs) {
+          if (itx.id === undefined || itx.id === null) continue;
+          const itxTypeRaw = String(itx.type || '').toUpperCase();
+          if (itxTypeRaw !== 'BUY' && itxTypeRaw !== 'SELL') continue;
+
+          const amountRaw = Number(itx.amount ?? itx.netAmount ?? itx.value);
+          const amount = round2(Math.abs(amountRaw));
+          if (!Number.isFinite(amount) || !(amount > 0)) continue;
+
+          const dateIso = String(itx.tradeDate || itx.date || '').slice(0, 10);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) continue;
+
+          const movType: InvestmentMovementType =
+            itxTypeRaw === 'SELL' ? 'redemption' : 'contribution';
+          const extKey = `pluggy-inv-tx:${String(itx.id)}`;
+          apiMovementSignatures.add(`${dateIso}|${movType}|${amount.toFixed(2)}`);
+
+          if (existingInvestmentExtIds.has(extKey)) {
+            skippedDuplicates += 1;
+            continue;
+          }
+          existingInvestmentExtIds.add(extKey);
+
+          const desc =
+            String(itx.description || '').trim() ||
+            (movType === 'contribution' ? 'Aplicação' : 'Resgate');
+          await createInvestmentMovement(
+            {
+              investment_id: asset.id,
+              type: movType,
+              amount,
+              date: dateIso,
+              notes: `${desc} · Pluggy [${extKey}]`,
+            },
+            { syncBalance: false }
+          );
+          movementAssetIds.add(asset.id);
+          importedInvestments += 1;
+          importedForThisAsset += 1;
+        }
+
+        const initKey = `pluggy-inv-init:${pInv.id}`;
+        if (
+          importedForThisAsset === 0 &&
+          !movementAssetIds.has(asset.id) &&
+          pInv.amountOriginal !== null &&
+          pInv.amountOriginal > 0 &&
+          !existingInvestmentExtIds.has(initKey)
+        ) {
+          const initDate = pInv.issueDate || to;
+          existingInvestmentExtIds.add(initKey);
+          await createInvestmentMovement(
+            {
+              investment_id: asset.id,
+              type: 'contribution',
+              amount: pInv.amountOriginal,
+              date: initDate,
+              notes: `Valor aplicado inicial · Pluggy [${initKey}]`,
+            },
+            { syncBalance: false }
+          );
+          movementAssetIds.add(asset.id);
+          importedInvestments += 1;
+        }
+      }
+    }
+
+    interface InvestmentCandidate {
+      externalId: string;
+      accountName: string;
+      amount: number;
+      date: string;
+      movementType: InvestmentMovementType;
+      category: InvestmentCategory;
+      assetName: string;
+      title: string;
+      createdAt: string;
+    }
 
     interface Candidate {
       externalId: string;
@@ -820,9 +1437,11 @@ export async function syncPluggyOnDevice(options?: {
       accounts.map((acc) => extractFullDocumentDigits(acc.taxNumber)).filter(Boolean)
     );
     const normalizedPool: Candidate[] = [];
+    const investmentCandidates: InvestmentCandidate[] = [];
     const seenExternalInPool = new Set<string>();
 
     for (const account of targetAccounts) {
+      const accountItemId = accountItemIdMap.get(account.id);
       const rawTxs = await fetchPluggyTransactions(apiKey, account.id, from, to);
       fetched += rawTxs.length;
 
@@ -862,22 +1481,6 @@ export async function syncPluggyOnDevice(options?: {
           [rawDescription, merchantName, payerName].filter(Boolean).join(' ')
         );
 
-        if (
-          ignoreBill &&
-          BILL_PAYMENT_PATTERNS.some((p) => combinedNorm.includes(p) || rawCombinedLower.includes(p))
-        ) {
-          skippedFiltered += 1;
-          continue;
-        }
-        if (
-          ignoreInternal &&
-          (isInternalTransferText(combinedNorm, pluggyCategory) ||
-            isInternalTransferText(rawCombinedLower, pluggyCategory))
-        ) {
-          skippedFiltered += 1;
-          continue;
-        }
-
         const accountType = String(account.type || 'BANK').toUpperCase();
         const txTypeRaw = String(rawTx.type || '').toUpperCase();
         let type: TransactionType = 'expense';
@@ -889,6 +1492,69 @@ export async function syncPluggyOnDevice(options?: {
           }
         } else if (txTypeRaw === 'CREDIT' || (!txTypeRaw && rawAmount > 0)) {
           type = 'income';
+        }
+
+        if (
+          ignoreBill &&
+          BILL_PAYMENT_PATTERNS.some((p) => combinedNorm.includes(p) || rawCombinedLower.includes(p))
+        ) {
+          skippedFiltered += 1;
+          continue;
+        }
+
+        if (accountType !== 'CREDIT') {
+          const investmentHit = classifyInvestmentMovement(
+            combinedNorm,
+            rawCombinedLower,
+            pluggyCategory,
+            type
+          );
+          if (investmentHit) {
+            const invAmount = round2(Math.abs(rawAmount));
+            if (!(invAmount > 0)) {
+              skippedInvalid += 1;
+              continue;
+            }
+            const sig = `${dateIso}|${investmentHit.movementType}|${invAmount.toFixed(2)}`;
+            if (
+              (accountItemId && itemsWithApiInvestments.has(accountItemId)) ||
+              apiMovementSignatures.has(sig)
+            ) {
+              skippedFiltered += 1;
+              continue;
+            }
+            const extId = `pluggy:${String(rawTx.id)}`;
+            if (seenExternalInPool.has(extId) || existingInvestmentExtIds.has(extId)) {
+              skippedDuplicates += 1;
+              continue;
+            }
+            seenExternalInPool.add(extId);
+            existingInvestmentExtIds.add(extId);
+            investmentCandidates.push({
+              externalId: extId,
+              accountName: account.marketingName || account.name || 'Banco',
+              amount: invAmount,
+              date: dateIso,
+              movementType: investmentHit.movementType,
+              category: investmentHit.category,
+              assetName: investmentHit.assetName,
+              title: cleanTransactionTitle(rawTx),
+              createdAt:
+                typeof rawTx.date === 'string' && !Number.isNaN(Date.parse(rawTx.date))
+                  ? new Date(rawTx.date).toISOString()
+                  : `${dateIso}T12:00:00.000Z`,
+            });
+            continue;
+          }
+        }
+
+        if (
+          ignoreInternal &&
+          (isInternalTransferText(combinedNorm, pluggyCategory) ||
+            isInternalTransferText(rawCombinedLower, pluggyCategory))
+        ) {
+          skippedFiltered += 1;
+          continue;
         }
 
         const pd = rawTx.paymentData;
@@ -1090,11 +1756,50 @@ export async function syncPluggyOnDevice(options?: {
       imported = inserts.length;
     }
 
+    if (investmentCandidates.length > 0) {
+      investmentCandidates.sort((a, b) =>
+        a.date !== b.date
+          ? a.date.localeCompare(b.date)
+          : a.createdAt.localeCompare(b.createdAt)
+      );
+
+      for (const invCand of investmentCandidates) {
+        const targetNormName = normalizeText(invCand.assetName);
+        let asset = knownAssets.find(
+          (i) => !i.is_archived && normalizeText(i.name) === targetNormName
+        );
+        if (!asset) {
+          asset = await createInvestment({
+            name: invCand.assetName,
+            category: invCand.category,
+            institution: invCand.accountName || 'Banco',
+            current_balance: 0,
+            notes: 'Criado automaticamente pela sincronização Pluggy',
+          });
+          knownAssets.push(asset);
+        }
+
+        await createInvestmentMovement(
+          {
+            investment_id: asset.id,
+            type: invCand.movementType,
+            amount: invCand.amount,
+            date: invCand.date,
+            notes: `${invCand.title} · Auto [${invCand.externalId}]`,
+          },
+          { syncBalance: true }
+        );
+        importedInvestments += 1;
+      }
+    }
+
     const syncedAt = new Date().toISOString();
     const summary: PluggySyncResult = {
       ok: true,
       fetched,
       imported,
+      importedInvestments,
+      syncedInvestmentAssets,
       skippedDuplicates,
       skippedFiltered,
       skippedInvalid,

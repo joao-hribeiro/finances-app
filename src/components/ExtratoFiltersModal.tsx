@@ -22,7 +22,7 @@ import { colors, radii, tabularNumsStyle } from '@/theme/tokens';
 import type { Category } from '@/types/finance';
 import { hexWithAlpha, resolveCategoryColor } from '@/utils/categoryColors';
 
-export type TypeFilter = 'all' | 'eventual' | 'installment' | 'income';
+export type TypeFilter = 'all' | 'eventual' | 'installment' | 'income' | 'investment';
 export type SortOption = 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc';
 
 export interface ExtratoViewSettings {
@@ -56,6 +56,7 @@ export const TYPE_FILTER_OPTIONS: Array<{ key: TypeFilter; label: string }> = [
   { key: 'eventual', label: 'Eventuais' },
   { key: 'installment', label: 'Parcelados' },
   { key: 'income', label: 'Receitas' },
+  { key: 'investment', label: 'Investimentos' },
 ];
 
 export const SORT_OPTIONS: Array<{

@@ -4,6 +4,12 @@ import type {
   ClassificationSource,
   FixedExpense,
   FixedExpensePayment,
+  Investment,
+  InvestmentCategory,
+  InvestmentInsert,
+  InvestmentMovement,
+  InvestmentMovementInsert,
+  InvestmentMovementType,
   Transaction,
   TransactionInsert,
   TransactionType,
@@ -249,8 +255,105 @@ export async function duplicateIncomesToMonth(
   return createInstallmentTransactions(rows);
 }
 
+export async function fetchInvestments(): Promise<Investment[]> {
+  const state = await fetchState();
+  const list = Array.isArray(state.investments) ? state.investments : [];
+  return [...list].sort((a, b) => {
+    if (a.is_archived !== b.is_archived) return a.is_archived ? 1 : -1;
+    return a.name.localeCompare(b.name, 'pt-BR');
+  });
+}
+
+export async function createInvestment(input: InvestmentInsert): Promise<Investment> {
+  return apiRequest<Investment>('/api/investments', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateInvestment(
+  id: string,
+  patch: {
+    name?: string;
+    category?: InvestmentCategory;
+    institution?: string | null;
+    current_balance?: number;
+    notes?: string | null;
+    is_archived?: boolean;
+  }
+): Promise<Investment> {
+  return apiRequest<Investment>(`/api/investments/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteInvestment(id: string): Promise<void> {
+  await apiRequest<{ ok: boolean }>(`/api/investments/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function fetchInvestmentMovements(): Promise<InvestmentMovement[]> {
+  const state = await fetchState();
+  const list = Array.isArray(state.investmentMovements) ? state.investmentMovements : [];
+  return [...list].sort((a, b) => {
+    if (a.date !== b.date) return b.date.localeCompare(a.date);
+    return b.created_at.localeCompare(a.created_at);
+  });
+}
+
+export async function createInvestmentMovement(
+  input: InvestmentMovementInsert,
+  options?: { syncBalance?: boolean }
+): Promise<InvestmentMovement> {
+  return apiRequest<InvestmentMovement>('/api/investment-movements', {
+    method: 'POST',
+    body: JSON.stringify({
+      ...input,
+      syncBalance: options?.syncBalance !== false,
+    }),
+  });
+}
+
+export async function updateInvestmentMovement(
+  id: string,
+  patch: {
+    investment_id?: string;
+    type?: InvestmentMovementType;
+    amount?: number;
+    date?: string;
+    notes?: string | null;
+  }
+): Promise<InvestmentMovement> {
+  return apiRequest<InvestmentMovement>(
+    `/api/investment-movements/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }
+  );
+}
+
+export async function deleteInvestmentMovement(
+  id: string,
+  options?: { revertBalance?: boolean }
+): Promise<void> {
+  const query = options?.revertBalance ? '?revertBalance=1' : '';
+  await apiRequest<{ ok: boolean }>(
+    `/api/investment-movements/${encodeURIComponent(id)}${query}`,
+    {
+      method: 'DELETE',
+    }
+  );
+}
+
 export async function fetchAllDataForExport(): Promise<LocalDatabaseState> {
   const state = await fetchState();
+  const investments = Array.isArray(state.investments) ? state.investments : [];
+  const investmentMovements = Array.isArray(state.investmentMovements)
+    ? state.investmentMovements
+    : [];
   return {
     categories: [...state.categories].sort((a, b) =>
       a.type !== b.type ? a.type.localeCompare(b.type) : a.name.localeCompare(b.name, 'pt-BR')
@@ -262,6 +365,8 @@ export async function fetchAllDataForExport(): Promise<LocalDatabaseState> {
     fixedExpensePayments: [...state.fixedExpensePayments].sort((a, b) =>
       a.month_key.localeCompare(b.month_key)
     ),
+    investments: [...investments].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+    investmentMovements: [...investmentMovements].sort((a, b) => a.date.localeCompare(b.date)),
   };
 }
 

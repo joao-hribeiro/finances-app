@@ -7,6 +7,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -15,13 +16,19 @@ import { Minus, Plus, X } from 'lucide-react-native';
 import { useFinance } from '@/hooks/useFinance';
 import {
   createInstallmentTransactions,
+  createInvestment,
+  createInvestmentMovement,
   createTransaction,
   updateInstallmentSeries,
   updateTransaction,
 } from '@/services/financeService';
 import { learnDeviceRuleFromCorrection } from '@/services/pluggyDeviceSync';
 import { colors, radii, tabularNumsStyle, webNoOutline } from '@/theme/tokens';
-import type { EntryMode, InstallmentAmountMode } from '@/types/finance';
+import type {
+  EntryMode,
+  InstallmentAmountMode,
+  InvestmentMovementType,
+} from '@/types/finance';
 import {
   amountToCents,
   centsToAmount,
@@ -40,6 +47,7 @@ import {
   maskBrDateInput,
 } from '@/utils/dates';
 import { buildInstallmentPlan } from '@/utils/installments';
+import { getInvestmentCategoryMeta } from '@/utils/investments';
 import { CategoryIcon } from './CategoryIcon';
 
 const QUICK_INSTALLMENT_COUNTS = [2, 3, 4, 6, 10, 12];
@@ -49,9 +57,12 @@ export function QuickEntryModal() {
     storageBackend,
     quickEntryVisible,
     quickEntryInitialMode,
+    quickEntryInitialInvestmentId,
+    quickEntryInitialMovementType,
     editingTransaction,
     closeQuickEntry,
     categories,
+    investments,
     selectedMonth,
     lastUsedCategoryId,
     rememberCategory,
@@ -73,6 +84,10 @@ export function QuickEntryModal() {
   const [installmentCount, setInstallmentCount] = useState<number>(2);
   const [installmentAmountMode, setInstallmentAmountMode] =
     useState<InstallmentAmountMode>('total');
+  const [movementType, setMovementType] = useState<InvestmentMovementType>('contribution');
+  const [selectedInvestmentId, setSelectedInvestmentId] = useState<string>('');
+  const [newAssetName, setNewAssetName] = useState<string>('');
+  const [syncBalance, setSyncBalance] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -80,6 +95,11 @@ export function QuickEntryModal() {
   const titleInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const targetType = mode === 'income' ? 'income' : 'expense';
+
+  const activeInvestments = useMemo(
+    () => investments.filter((inv) => !inv.is_archived),
+    [investments]
+  );
 
   const availableCategories = useMemo(() => {
     return categories.filter((cat) => {
@@ -122,6 +142,16 @@ export function QuickEntryModal() {
       setNotes('');
       setInstallmentCount(2);
       setInstallmentAmountMode('total');
+      setMovementType(quickEntryInitialMovementType);
+      setNewAssetName('');
+      setSyncBalance(true);
+
+      const activeInvs = investments.filter((i) => !i.is_archived);
+      const preferredInv =
+        activeInvs.find((i) => i.id === quickEntryInitialInvestmentId) ??
+        activeInvs[0] ??
+        null;
+      setSelectedInvestmentId(preferredInv?.id ?? '');
 
       const typeForInitial = quickEntryInitialMode === 'income' ? 'income' : 'expense';
       const activeCats = categories.filter(
@@ -199,6 +229,56 @@ export function QuickEntryModal() {
       return;
     }
 
+    const isoDate = brDateToIso(dateBr);
+    if (!isoDate) {
+      setFormError('Informe uma data válida no formato DD/MM/AAAA.');
+      return;
+    }
+
+    if (!editingTransaction && mode === 'investment') {
+      let targetInvestmentId = selectedInvestmentId;
+      if (!targetInvestmentId) {
+        const cleanAssetName = newAssetName.trim();
+        if (!cleanAssetName) {
+          setFormError('Selecione um ativo ou informe o nome do novo investimento.');
+          return;
+        }
+      }
+
+      setSaving(true);
+      try {
+        if (!targetInvestmentId) {
+          const createdAsset = await createInvestment({
+            name: newAssetName.trim(),
+            category: 'fixed_income',
+            current_balance: 0,
+          });
+          targetInvestmentId = createdAsset.id;
+        }
+        await createInvestmentMovement(
+          {
+            investment_id: targetInvestmentId,
+            type: movementType,
+            amount: centsToAmount(amountCents),
+            date: isoDate,
+            notes: notes.trim() || null,
+          },
+          { syncBalance }
+        );
+        await refreshAll({ silent: true });
+        closeQuickEntry();
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível salvar a movimentação de investimento.';
+        setFormError(msg);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     const cleanTitle = title.trim();
     if (!cleanTitle) {
       setFormError(mode === 'income' ? 'Informe o nome da receita.' : 'Informe o nome do gasto.');
@@ -208,12 +288,6 @@ export function QuickEntryModal() {
 
     if (!categoryId) {
       setFormError('Selecione uma categoria.');
-      return;
-    }
-
-    const isoDate = brDateToIso(dateBr);
-    if (!isoDate) {
-      setFormError('Informe uma data válida no formato DD/MM/AAAA.');
       return;
     }
 
@@ -353,7 +427,7 @@ export function QuickEntryModal() {
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.content}
             >
-              {/* Toggle Eventual / Parcelado / Receita (modo criação) */}
+              {/* Toggle Eventual / Parcelado / Receita / Invest. (modo criação) */}
               {!isEditing && (
                 <View style={styles.segmented}>
                   {(
@@ -361,6 +435,7 @@ export function QuickEntryModal() {
                       { key: 'eventual', label: 'Eventual' },
                       { key: 'installment', label: 'Parcelado' },
                       { key: 'income', label: 'Receita' },
+                      { key: 'investment', label: 'Invest.' },
                     ] as { key: EntryMode; label: string }[]
                   ).map((item) => {
                     const active = mode === item.key;
@@ -445,6 +520,12 @@ export function QuickEntryModal() {
                     style={[
                       styles.currencyPrefix,
                       mode === 'income' && styles.currencyPrefixIncome,
+                      mode === 'investment' && {
+                        color:
+                          movementType === 'contribution'
+                            ? colors.investment
+                            : colors.warning,
+                      },
                     ]}
                   >
                     R$
@@ -457,18 +538,139 @@ export function QuickEntryModal() {
                     placeholderTextColor={colors.textMuted}
                     keyboardType="number-pad"
                     returnKeyType="next"
-                    onSubmitEditing={() => titleInputRef.current?.focus()}
+                    onSubmitEditing={() => {
+                      if (mode !== 'investment') titleInputRef.current?.focus();
+                    }}
                     style={[
                       styles.amountInput,
                       tabularNumsStyle,
                       webNoOutline,
                       mode === 'income' && styles.currencyPrefixIncome,
+                      mode === 'investment' && {
+                        color:
+                          movementType === 'contribution'
+                            ? colors.investment
+                            : colors.warning,
+                      },
                     ]}
                   />
                 </Pressable>
               </View>
 
+              {/* Bloco específico de Investimento */}
+              {!isEditing && mode === 'investment' && (
+                <>
+                  <View style={styles.segmentedSmall}>
+                    <Pressable
+                      onPress={() => setMovementType('contribution')}
+                      style={[
+                        styles.segmentSmallItem,
+                        movementType === 'contribution' && styles.segmentItemActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.segmentSmallLabel,
+                          movementType === 'contribution' && styles.segmentLabelActive,
+                        ]}
+                      >
+                        Aporte
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setMovementType('redemption')}
+                      style={[
+                        styles.segmentSmallItem,
+                        movementType === 'redemption' && styles.segmentItemActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.segmentSmallLabel,
+                          movementType === 'redemption' && styles.segmentLabelActive,
+                        ]}
+                      >
+                        Resgate
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  <Text style={styles.invNoticeText}>
+                    Este lançamento não entra como gasto no Resumo nem em categorias de consumo.
+                  </Text>
+
+                  <View style={styles.fieldBlock}>
+                    <Text style={styles.fieldLabel}>Ativo</Text>
+                    {activeInvestments.length === 0 ? (
+                      <TextInput
+                        value={newAssetName}
+                        onChangeText={setNewAssetName}
+                        placeholder="Nome do novo ativo (ex.: Reserva CDB)"
+                        placeholderTextColor={colors.textMuted}
+                        style={[styles.textInput, webNoOutline]}
+                      />
+                    ) : (
+                      <View style={styles.categoryGrid}>
+                        {activeInvestments.map((inv) => {
+                          const selected = inv.id === selectedInvestmentId;
+                          const meta = getInvestmentCategoryMeta(inv.category);
+                          return (
+                            <Pressable
+                              key={inv.id}
+                              onPress={() => setSelectedInvestmentId(inv.id)}
+                              style={({ pressed }) => [
+                                styles.categoryChip,
+                                selected && styles.chipActive,
+                                pressed && !selected && styles.pressedMuted,
+                              ]}
+                            >
+                              <CategoryIcon
+                                name={meta.icon}
+                                size={14}
+                                color={selected ? '#FFFFFF' : meta.color}
+                                strokeWidth={1.75}
+                              />
+                              <Text
+                                style={[
+                                  styles.categoryChipText,
+                                  selected && styles.chipTextActive,
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {inv.name}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    )}
+                  </View>
+
+                  <Pressable
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: syncBalance }}
+                    onPress={() => setSyncBalance((v) => !v)}
+                    style={styles.syncSwitchRow}
+                  >
+                    <Text style={styles.syncSwitchLabel}>
+                      Atualizar saldo do ativo automaticamente
+                    </Text>
+                    <Switch
+                      value={syncBalance}
+                      onValueChange={setSyncBalance}
+                      trackColor={{
+                        false: colors.borderStrong,
+                        true: colors.primary,
+                      }}
+                      thumbColor="#FFFFFF"
+                      ios_backgroundColor={colors.borderStrong}
+                    />
+                  </Pressable>
+                </>
+              )}
+
               {/* Nome do gasto / receita */}
+              {mode !== 'investment' && (
               <View style={styles.fieldBlock}>
                 <Text style={styles.fieldLabel}>
                   {mode === 'income' ? 'Descrição' : 'Nome do gasto'}
@@ -488,6 +690,7 @@ export function QuickEntryModal() {
                   style={[styles.textInput, webNoOutline]}
                 />
               </View>
+              )}
 
               {/* Configurações de Parcelamento */}
               {!isEditing && mode === 'installment' && (
@@ -591,6 +794,7 @@ export function QuickEntryModal() {
               )}
 
               {/* Seletor de Categoria em 1 clique */}
+              {mode !== 'investment' && (
               <View style={styles.fieldBlock}>
                 <Text style={styles.fieldLabel}>Categoria</Text>
                 {availableCategories.length === 0 ? (
@@ -632,6 +836,7 @@ export function QuickEntryModal() {
                   </View>
                 )}
               </View>
+              )}
 
               {/* Data (ocultada ao editar série inteira) */}
               {!(isEditingInstallment && editScope === 'series') && (
@@ -753,7 +958,11 @@ export function QuickEntryModal() {
                         ? `Salvar ${installmentCount}x`
                         : mode === 'income'
                           ? 'Salvar receita'
-                          : 'Salvar gasto'}
+                          : mode === 'investment'
+                            ? movementType === 'contribution'
+                              ? 'Salvar aporte'
+                              : 'Salvar resgate'
+                            : 'Salvar gasto'}
                   </Text>
                 )}
               </Pressable>
@@ -1115,5 +1324,27 @@ const styles = StyleSheet.create({
   },
   disabled: {
     opacity: 0.6,
+  },
+  invNoticeText: {
+    fontSize: 12,
+    color: colors.investment,
+    backgroundColor: colors.investmentBg,
+    borderWidth: 1,
+    borderColor: colors.investmentBorder,
+    borderRadius: radii.md,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  syncSwitchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 4,
+  },
+  syncSwitchLabel: {
+    flex: 1,
+    fontSize: 13,
+    color: colors.textPrimary,
   },
 });

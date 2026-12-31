@@ -22,6 +22,9 @@ export const colors = {
   warning: '#92400E',
   warningBg: '#FFFBEB',
   warningBorder: '#FDE68A',
+  investment: '#2563EB',
+  investmentBg: '#EFF6FF',
+  investmentBorder: '#BFDBFE',
   chartScale: [
     '#2563EB',
     '#EA580C',

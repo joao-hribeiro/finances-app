@@ -4,6 +4,12 @@ import type {
   ClassificationSource,
   FixedExpense,
   FixedExpensePayment,
+  Investment,
+  InvestmentCategory,
+  InvestmentInsert,
+  InvestmentMovement,
+  InvestmentMovementInsert,
+  InvestmentMovementType,
   Transaction,
   TransactionInsert,
   TransactionType,
@@ -148,11 +154,70 @@ export async function duplicateIncomesToMonth(
   return getBackend().duplicateIncomesToMonth(incomes, targetMonthKey);
 }
 
+export async function fetchInvestments(): Promise<Investment[]> {
+  return getBackend().fetchInvestments();
+}
+
+export async function createInvestment(input: InvestmentInsert): Promise<Investment> {
+  return getBackend().createInvestment(input);
+}
+
+export async function updateInvestment(
+  id: string,
+  patch: {
+    name?: string;
+    category?: InvestmentCategory;
+    institution?: string | null;
+    current_balance?: number;
+    notes?: string | null;
+    is_archived?: boolean;
+  }
+): Promise<Investment> {
+  return getBackend().updateInvestment(id, patch);
+}
+
+export async function deleteInvestment(id: string): Promise<void> {
+  return getBackend().deleteInvestment(id);
+}
+
+export async function fetchInvestmentMovements(): Promise<InvestmentMovement[]> {
+  return getBackend().fetchInvestmentMovements();
+}
+
+export async function createInvestmentMovement(
+  input: InvestmentMovementInsert,
+  options?: { syncBalance?: boolean }
+): Promise<InvestmentMovement> {
+  return getBackend().createInvestmentMovement(input, options);
+}
+
+export async function updateInvestmentMovement(
+  id: string,
+  patch: {
+    investment_id?: string;
+    type?: InvestmentMovementType;
+    amount?: number;
+    date?: string;
+    notes?: string | null;
+  }
+): Promise<InvestmentMovement> {
+  return getBackend().updateInvestmentMovement(id, patch);
+}
+
+export async function deleteInvestmentMovement(
+  id: string,
+  options?: { revertBalance?: boolean }
+): Promise<void> {
+  return getBackend().deleteInvestmentMovement(id, options);
+}
+
 export async function fetchAllDataForExport(): Promise<{
   categories: Category[];
   transactions: Transaction[];
   fixedExpenses: FixedExpense[];
   fixedExpensePayments: FixedExpensePayment[];
+  investments: Investment[];
+  investmentMovements: InvestmentMovement[];
 }> {
   return getBackend().fetchAllDataForExport();
 }

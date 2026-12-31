@@ -185,19 +185,19 @@ export async function listAccounts(apiKey, itemId, baseUrl) {
   }));
 }
 
-function resolveNextUrl(baseUrl, nextValue) {
+function resolveNextUrl(baseUrl, nextValue, fallbackPath = '/v2/transactions') {
   const next = String(nextValue || '').trim();
   if (!next) return null;
   if (next.startsWith('http://') || next.startsWith('https://')) {
     return next;
   }
   if (next.startsWith('?')) {
-    return `${baseUrl}/v2/transactions${next}`;
+    return `${baseUrl}${fallbackPath}${next}`;
   }
   if (next.startsWith('/')) {
     return `${baseUrl}${next}`;
   }
-  return `${baseUrl}/v2/transactions?${next}`;
+  return `${baseUrl}${fallbackPath}?${next}`;
 }
 
 async function listTransactionsLegacy(apiKey, accountId, { from, to, baseUrl }) {
@@ -284,7 +284,237 @@ export async function listTransactions(apiKey, accountId, { from, to, baseUrl } 
     const batch = Array.isArray(res.data?.results) ? res.data.results : [];
     all.push(...batch);
 
-    nextUrl = res.data?.next ? resolveNextUrl(resolvedBase, res.data.next) : null;
+    nextUrl = res.data?.next ? resolveNextUrl(resolvedBase, res.data.next, '/v2/transactions') : null;
+  }
+
+  return all;
+}
+
+function normalizePluggyInvestmentItem(inv, fallbackItemId) {
+  const balanceRaw =
+    typeof inv.balance === 'number' && Number.isFinite(inv.balance)
+      ? inv.balance
+      : typeof inv.amount === 'number' && Number.isFinite(inv.amount)
+        ? inv.amount
+        : 0;
+  const amountOriginal =
+    typeof inv.amountOriginal === 'number' && Number.isFinite(inv.amountOriginal)
+      ? inv.amountOriginal
+      : null;
+  const amountProfit =
+    typeof inv.amountProfit === 'number' && Number.isFinite(inv.amountProfit)
+      ? inv.amountProfit
+      : null;
+  return {
+    id: String(inv.id),
+    itemId: String(inv.itemId || fallbackItemId),
+    name: String(inv.name || inv.code || 'Investimento').trim(),
+    code: inv.code ? String(inv.code).trim() : null,
+    type: String(inv.type || 'OTHER').toUpperCase(),
+    subtype: inv.subtype ? String(inv.subtype).toUpperCase() : null,
+    institutionName:
+      String(inv.institution?.name || inv.issuer || '').trim() || null,
+    balance: Math.max(0, Math.round(balanceRaw * 100) / 100),
+    amountOriginal: amountOriginal !== null ? Math.round(amountOriginal * 100) / 100 : null,
+    amountProfit: amountProfit !== null ? Math.round(amountProfit * 100) / 100 : null,
+    rate: typeof inv.rate === 'number' && Number.isFinite(inv.rate) ? inv.rate : null,
+    rateType: inv.rateType ? String(inv.rateType).trim() : null,
+    dueDate:
+      typeof inv.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(inv.dueDate)
+        ? inv.dueDate.slice(0, 10)
+        : null,
+    issueDate:
+      typeof inv.issueDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(inv.issueDate)
+        ? inv.issueDate.slice(0, 10)
+        : typeof inv.date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(inv.date)
+          ? inv.date.slice(0, 10)
+          : null,
+    status: String(inv.status || 'ACTIVE').toUpperCase(),
+  };
+}
+
+async function listInvestmentsLegacy(apiKey, itemId, { baseUrl }) {
+  const resolvedBase = getPluggyBaseUrl(baseUrl);
+  const all = [];
+  let page = 1;
+  let totalPages = 1;
+
+  while (page <= totalPages && page <= MAX_PAGES) {
+    const params = new URLSearchParams({
+      itemId: String(itemId),
+      page: String(page),
+      pageSize: String(PAGE_SIZE),
+    });
+
+    const res = await fetchJson(`${resolvedBase}/investments?${params.toString()}`, {
+      method: 'GET',
+      headers: { 'X-API-KEY': apiKey },
+    });
+
+    if (res.status === 404 || res.status === 403 || res.status === 405 || res.status === 501) {
+      return [];
+    }
+    if (!res.ok) {
+      throw new Error(
+        extractApiErrorMessage(
+          res,
+          `Erro ao buscar investimentos (v1) na Pluggy (HTTP ${res.status}).`
+        )
+      );
+    }
+
+    const batch = Array.isArray(res.data?.results)
+      ? res.data.results
+      : Array.isArray(res.data)
+        ? res.data
+        : [];
+    all.push(...batch.map((inv) => normalizePluggyInvestmentItem(inv, itemId)));
+
+    const reportedTotalPages = Number(res.data?.totalPages);
+    totalPages =
+      Number.isFinite(reportedTotalPages) && reportedTotalPages >= 1
+        ? reportedTotalPages
+        : page;
+    page += 1;
+  }
+
+  return all;
+}
+
+export async function listInvestments(apiKey, itemId, { baseUrl } = {}) {
+  const resolvedBase = getPluggyBaseUrl(baseUrl);
+  const cleanItemId = String(itemId || '').trim();
+  if (!cleanItemId) return [];
+
+  let nextUrl = `${resolvedBase}/v2/investments?itemId=${encodeURIComponent(cleanItemId)}`;
+  const seenUrls = new Set();
+  const all = [];
+  let pages = 0;
+
+  while (nextUrl && pages < MAX_PAGES) {
+    if (seenUrls.has(nextUrl)) break;
+    seenUrls.add(nextUrl);
+    pages += 1;
+
+    const res = await fetchJson(nextUrl, {
+      method: 'GET',
+      headers: { 'X-API-KEY': apiKey },
+    });
+
+    if (pages === 1 && (res.status === 404 || res.status === 405 || res.status === 501)) {
+      return listInvestmentsLegacy(apiKey, cleanItemId, { baseUrl: resolvedBase });
+    }
+    if (res.status === 403) {
+      return [];
+    }
+    if (!res.ok) {
+      throw new Error(
+        extractApiErrorMessage(
+          res,
+          `Erro ao buscar investimentos na Pluggy (HTTP ${res.status}).`
+        )
+      );
+    }
+
+    const batch = Array.isArray(res.data?.results)
+      ? res.data.results
+      : Array.isArray(res.data)
+        ? res.data
+        : [];
+    all.push(...batch.map((inv) => normalizePluggyInvestmentItem(inv, cleanItemId)));
+
+    nextUrl = res.data?.next
+      ? resolveNextUrl(resolvedBase, res.data.next, '/v2/investments')
+      : null;
+  }
+
+  return all;
+}
+
+async function listInvestmentTransactionsLegacy(apiKey, investmentId, { from, to, baseUrl }) {
+  const resolvedBase = getPluggyBaseUrl(baseUrl);
+  const all = [];
+  let page = 1;
+  let totalPages = 1;
+
+  while (page <= totalPages && page <= MAX_PAGES) {
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: String(PAGE_SIZE),
+    });
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+
+    const res = await fetchJson(
+      `${resolvedBase}/investments/${encodeURIComponent(investmentId)}/transactions?${params.toString()}`,
+      {
+        method: 'GET',
+        headers: { 'X-API-KEY': apiKey },
+      }
+    );
+
+    if (res.status === 404 || res.status === 403 || res.status === 405 || res.status === 501) {
+      return [];
+    }
+    if (!res.ok) {
+      return [];
+    }
+
+    const batch = Array.isArray(res.data?.results) ? res.data.results : [];
+    all.push(...batch);
+
+    const reportedTotalPages = Number(res.data?.totalPages);
+    totalPages =
+      Number.isFinite(reportedTotalPages) && reportedTotalPages >= 1
+        ? reportedTotalPages
+        : page;
+    page += 1;
+  }
+
+  return all;
+}
+
+export async function listInvestmentTransactions(apiKey, investmentId, { from, to, baseUrl } = {}) {
+  const resolvedBase = getPluggyBaseUrl(baseUrl);
+  const cleanId = String(investmentId || '').trim();
+  if (!cleanId) return [];
+
+  const pathBase = `/v2/investments/${encodeURIComponent(cleanId)}/transactions`;
+  const initialParams = new URLSearchParams();
+  if (from) initialParams.set('dateFrom', from);
+  if (to) initialParams.set('dateTo', to);
+  const qs = initialParams.toString();
+
+  let nextUrl = `${resolvedBase}${pathBase}${qs ? `?${qs}` : ''}`;
+  const seenUrls = new Set();
+  const all = [];
+  let pages = 0;
+
+  while (nextUrl && pages < MAX_PAGES) {
+    if (seenUrls.has(nextUrl)) break;
+    seenUrls.add(nextUrl);
+    pages += 1;
+
+    const res = await fetchJson(nextUrl, {
+      method: 'GET',
+      headers: { 'X-API-KEY': apiKey },
+    });
+
+    if (pages === 1 && (res.status === 404 || res.status === 405 || res.status === 501)) {
+      return listInvestmentTransactionsLegacy(apiKey, cleanId, {
+        from,
+        to,
+        baseUrl: resolvedBase,
+      });
+    }
+    if (res.status === 403 || !res.ok) {
+      return [];
+    }
+
+    const batch = Array.isArray(res.data?.results) ? res.data.results : [];
+    all.push(...batch);
+
+    nextUrl = res.data?.next ? resolveNextUrl(resolvedBase, res.data.next, pathBase) : null;
   }
 
   return all;

@@ -20,6 +20,8 @@ import { getSupabaseClient } from '@/lib/supabase';
 import {
   fetchCategories,
   fetchFixedExpenses,
+  fetchInvestmentMovements,
+  fetchInvestments,
   fetchWindowData,
   isSchemaMissingError,
   LOCAL_STORAGE_KEY,
@@ -36,9 +38,16 @@ import type {
   FixedExpense,
   FixedExpenseMonthItem,
   FixedExpensePayment,
+  Investment,
+  InvestmentAllocationItem,
+  InvestmentMovement,
+  InvestmentMovementType,
+  InvestmentPositionItem,
   MonthlyEvolutionPoint,
+  PeriodInvestmentSummary,
   PeriodPreset,
   PeriodSummary,
+  PortfolioSummary,
   RealtimeStatus,
   StorageBackendType,
   Transaction,
@@ -50,6 +59,13 @@ import {
   computePeriodSummary,
   getFixedExpensesForPeriod,
 } from '@/utils/calculations';
+import {
+  buildInvestmentsMap,
+  computeInvestmentAllocation,
+  computeInvestmentPositions,
+  computePeriodInvestmentSummary,
+  computePortfolioSummary,
+} from '@/utils/investments';
 import {
   buildDateRangeForPreset,
   detectPresetForRange,
@@ -65,6 +81,8 @@ import {
 export interface QuickEntryOptions {
   initialMode?: EntryMode;
   editingTransaction?: Transaction | null;
+  initialInvestmentId?: string;
+  initialMovementType?: InvestmentMovementType;
 }
 
 interface FinanceContextValue {
@@ -93,6 +111,9 @@ interface FinanceContextValue {
   fixedExpenses: FixedExpense[];
   transactions: Transaction[];
   fixedPayments: FixedExpensePayment[];
+  investments: Investment[];
+  investmentsMap: Map<string, Investment>;
+  investmentMovements: InvestmentMovement[];
 
   // Derivados do período selecionado
   periodTransactions: Transaction[];
@@ -100,6 +121,11 @@ interface FinanceContextValue {
   periodSummary: PeriodSummary;
   categoryBreakdown: CategoryBreakdownItem[];
   evolutionSeries: MonthlyEvolutionPoint[];
+  periodInvestmentMovements: InvestmentMovement[];
+  investmentPositions: InvestmentPositionItem[];
+  portfolioSummary: PortfolioSummary;
+  investmentAllocation: InvestmentAllocationItem[];
+  periodInvestmentSummary: PeriodInvestmentSummary;
 
   // Estado de carregamento e conexão
   loading: boolean;
@@ -130,6 +156,8 @@ interface FinanceContextValue {
   // Modal global de lançamento rápido
   quickEntryVisible: boolean;
   quickEntryInitialMode: EntryMode;
+  quickEntryInitialInvestmentId: string | null;
+  quickEntryInitialMovementType: InvestmentMovementType;
   editingTransaction: Transaction | null;
   openQuickEntry: (options?: QuickEntryOptions) => void;
   closeQuickEntry: () => void;
@@ -154,6 +182,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [fixedExpenses, setFixedExpenses] = useState<FixedExpense[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [fixedPayments, setFixedPayments] = useState<FixedExpensePayment[]>([]);
+  const [investments, setInvestments] = useState<Investment[]>([]);
+  const [investmentMovements, setInvestmentMovements] = useState<InvestmentMovement[]>([]);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -171,6 +201,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   const [quickEntryVisible, setQuickEntryVisible] = useState<boolean>(false);
   const [quickEntryInitialMode, setQuickEntryInitialMode] = useState<EntryMode>('eventual');
+  const [quickEntryInitialInvestmentId, setQuickEntryInitialInvestmentId] = useState<string | null>(
+    null
+  );
+  const [quickEntryInitialMovementType, setQuickEntryInitialMovementType] =
+    useState<InvestmentMovementType>('contribution');
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
 
   const dateRangeRef = useRef(dateRange);
@@ -251,10 +286,12 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           getMonthKeyFromIsoDate(currentRange.endDate);
         const monthKeys = getMonthKeysBetweenMonths(minMonth, maxMonth);
 
-        const [cats, fixed, windowData] = await Promise.all([
+        const [cats, fixed, windowData, invs, invMovs] = await Promise.all([
           fetchCategories(),
           fetchFixedExpenses(),
           fetchWindowData(monthKeys),
+          fetchInvestments(),
+          fetchInvestmentMovements(),
         ]);
 
         if (requestId !== requestSeqRef.current) return;
@@ -263,6 +300,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         setFixedExpenses(fixed);
         setTransactions(windowData.transactions);
         setFixedPayments(windowData.fixedPayments);
+        setInvestments(invs);
+        setInvestmentMovements(invMovs);
         setSchemaMissing(false);
         setError(null);
         setLastSyncedAt(new Date());
@@ -332,6 +371,16 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'fixed_expense_payments' },
+          scheduleRefresh
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'investments' },
+          scheduleRefresh
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'investment_movements' },
           scheduleRefresh
         )
         .subscribe((status) => {
@@ -489,6 +538,42 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     [transactions, fixedExpenses, fixedPayments, categoriesMap, dateRange.startDate, dateRange.endDate]
   );
 
+  const investmentsMap = useMemo(() => buildInvestmentsMap(investments), [investments]);
+
+  const periodInvestmentMovements = useMemo(
+    () =>
+      investmentMovements.filter((mov) => {
+        const movDate = mov.date.slice(0, 10);
+        return movDate >= dateRange.startDate && movDate <= dateRange.endDate;
+      }),
+    [investmentMovements, dateRange.startDate, dateRange.endDate]
+  );
+
+  const investmentPositions = useMemo(
+    () => computeInvestmentPositions(investments, investmentMovements),
+    [investments, investmentMovements]
+  );
+
+  const portfolioSummary = useMemo(
+    () => computePortfolioSummary(investmentPositions),
+    [investmentPositions]
+  );
+
+  const investmentAllocation = useMemo(
+    () => computeInvestmentAllocation(investmentPositions),
+    [investmentPositions]
+  );
+
+  const periodInvestmentSummary = useMemo(
+    () =>
+      computePeriodInvestmentSummary(
+        investmentMovements,
+        dateRange.startDate,
+        dateRange.endDate
+      ),
+    [investmentMovements, dateRange.startDate, dateRange.endDate]
+  );
+
   const toggleFixedPayment = useCallback(
     async (item: FixedExpenseMonthItem) => {
       const targetMonthKey = item.monthKey;
@@ -629,9 +714,13 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       setQuickEntryInitialMode(
         tx.type === 'income' ? 'income' : tx.is_installment ? 'installment' : 'eventual'
       );
+      setQuickEntryInitialInvestmentId(null);
+      setQuickEntryInitialMovementType('contribution');
     } else {
       setEditingTransaction(null);
       setQuickEntryInitialMode(options?.initialMode ?? 'eventual');
+      setQuickEntryInitialInvestmentId(options?.initialInvestmentId ?? null);
+      setQuickEntryInitialMovementType(options?.initialMovementType ?? 'contribution');
     }
     setQuickEntryVisible(true);
   }, []);
@@ -639,6 +728,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const closeQuickEntry = useCallback(() => {
     setQuickEntryVisible(false);
     setEditingTransaction(null);
+    setQuickEntryInitialInvestmentId(null);
+    setQuickEntryInitialMovementType('contribution');
   }, []);
 
   const value = useMemo<FinanceContextValue>(
@@ -663,11 +754,19 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       fixedExpenses,
       transactions,
       fixedPayments,
+      investments,
+      investmentsMap,
+      investmentMovements,
       periodTransactions,
       fixedPeriodItems,
       periodSummary,
       categoryBreakdown,
       evolutionSeries,
+      periodInvestmentMovements,
+      investmentPositions,
+      portfolioSummary,
+      investmentAllocation,
+      periodInvestmentSummary,
       loading,
       refreshing,
       error,
@@ -686,6 +785,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       rememberCategory,
       quickEntryVisible,
       quickEntryInitialMode,
+      quickEntryInitialInvestmentId,
+      quickEntryInitialMovementType,
       editingTransaction,
       openQuickEntry,
       closeQuickEntry,
@@ -710,11 +811,19 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       fixedExpenses,
       transactions,
       fixedPayments,
+      investments,
+      investmentsMap,
+      investmentMovements,
       periodTransactions,
       fixedPeriodItems,
       periodSummary,
       categoryBreakdown,
       evolutionSeries,
+      periodInvestmentMovements,
+      investmentPositions,
+      portfolioSummary,
+      investmentAllocation,
+      periodInvestmentSummary,
       loading,
       refreshing,
       error,
@@ -733,6 +842,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       rememberCategory,
       quickEntryVisible,
       quickEntryInitialMode,
+      quickEntryInitialInvestmentId,
+      quickEntryInitialMovementType,
       editingTransaction,
       openQuickEntry,
       closeQuickEntry,

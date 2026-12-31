@@ -92,6 +92,8 @@ function createEmptyDb() {
     transactions: [],
     fixedExpenses: [],
     fixedExpensePayments: [],
+    investments: [],
+    investmentMovements: [],
   };
 }
 
@@ -119,6 +121,10 @@ function loadDbFromDisk() {
       fixedExpenses: Array.isArray(parsed.fixedExpenses) ? parsed.fixedExpenses : [],
       fixedExpensePayments: Array.isArray(parsed.fixedExpensePayments)
         ? parsed.fixedExpensePayments
+        : [],
+      investments: Array.isArray(parsed.investments) ? parsed.investments : [],
+      investmentMovements: Array.isArray(parsed.investmentMovements)
+        ? parsed.investmentMovements
         : [],
     };
   } catch (err) {
@@ -374,7 +380,70 @@ function generateDemoDb(baseMonthKey) {
 
   transactions.sort((a, b) => (a.date !== b.date ? b.date.localeCompare(a.date) : b.created_at.localeCompare(a.created_at)));
 
-  return { categories, transactions, fixedExpenses, fixedExpensePayments };
+  const invNow = new Date().toISOString();
+  const invCdbId = crypto.randomUUID();
+  const invTesouroId = crypto.randomUUID();
+  const invFiisId = crypto.randomUUID();
+  const invCreatedAt = `${shiftMonthKey(currentMonth, -3)}-01T10:00:00.000Z`;
+  const m2 = shiftMonthKey(currentMonth, -2);
+  const m1 = shiftMonthKey(currentMonth, -1);
+
+  const investments = [
+    {
+      id: invCdbId,
+      name: 'Reserva Nubank CDB 100% CDI',
+      category: 'fixed_income',
+      institution: 'Nubank',
+      current_balance: 8420.5,
+      notes: 'Liquidez diária',
+      is_archived: false,
+      created_at: invCreatedAt,
+      updated_at: invNow,
+    },
+    {
+      id: invTesouroId,
+      name: 'Tesouro Selic 2029',
+      category: 'fixed_income',
+      institution: 'Tesouro Direto',
+      current_balance: 5280.15,
+      notes: 'Objetivo médio prazo',
+      is_archived: false,
+      created_at: invCreatedAt,
+      updated_at: invNow,
+    },
+    {
+      id: invFiisId,
+      name: 'Carteira FIIs (HGLG11 / MXRF11)',
+      category: 'real_estate',
+      institution: 'BTG Pactual',
+      current_balance: 3145.8,
+      notes: 'Renda mensal em dividendos',
+      is_archived: false,
+      created_at: invCreatedAt,
+      updated_at: invNow,
+    },
+  ];
+
+  const investmentMovements = [
+    { id: crypto.randomUUID(), investment_id: invCdbId, type: 'contribution', amount: 5500, date: buildDateInMonth(m2, 5), notes: 'Saldo inicial da reserva', created_at: invNow },
+    { id: crypto.randomUUID(), investment_id: invTesouroId, type: 'contribution', amount: 3500, date: buildDateInMonth(m2, 12), notes: null, created_at: invNow },
+    { id: crypto.randomUUID(), investment_id: invFiisId, type: 'contribution', amount: 1950, date: buildDateInMonth(m2, 18), notes: 'Primeiras cotas', created_at: invNow },
+    { id: crypto.randomUUID(), investment_id: invCdbId, type: 'contribution', amount: 1500, date: buildDateInMonth(m1, 6), notes: 'Aporte mensal', created_at: invNow },
+    { id: crypto.randomUUID(), investment_id: invTesouroId, type: 'contribution', amount: 1000, date: buildDateInMonth(m1, 10), notes: null, created_at: invNow },
+    { id: crypto.randomUUID(), investment_id: invFiisId, type: 'contribution', amount: 650, date: buildDateInMonth(m1, 20), notes: 'Reinvestimento', created_at: invNow },
+    { id: crypto.randomUUID(), investment_id: invCdbId, type: 'contribution', amount: 1200, date: buildDateInMonth(currentMonth, 5), notes: 'Aporte mensal', created_at: invNow },
+    { id: crypto.randomUUID(), investment_id: invTesouroId, type: 'contribution', amount: 600, date: buildDateInMonth(currentMonth, 12), notes: null, created_at: invNow },
+    { id: crypto.randomUUID(), investment_id: invFiisId, type: 'contribution', amount: 450, date: buildDateInMonth(currentMonth, 15), notes: 'Aporte FIIs', created_at: invNow },
+  ].sort((a, b) => b.date.localeCompare(a.date));
+
+  return {
+    categories,
+    transactions,
+    fixedExpenses,
+    fixedExpensePayments,
+    investments,
+    investmentMovements,
+  };
 }
 
 function schedulePluggyAutoSync({ runStartupCheck = false } = {}) {
@@ -437,7 +506,7 @@ function schedulePluggyAutoSync({ runStartupCheck = false } = {}) {
   }
 }
 
-async function handleApi(req, res, pathname) {
+async function handleApi(req, res, pathname, reqUrl) {
   if (req.method === 'OPTIONS') {
     setCorsHeaders(res);
     res.writeHead(204);
@@ -484,7 +553,11 @@ async function handleApi(req, res, pathname) {
           dataDir: DATA_DIR,
           daysOverride: body.days,
         });
-        if (result.imported > 0) {
+        if (
+          result.imported > 0 ||
+          result.importedInvestments > 0 ||
+          result.syncedInvestmentAssets > 0
+        ) {
           await saveDbAndBroadcast();
         }
         return sendJson(res, 200, result);
@@ -832,6 +905,197 @@ async function handleApi(req, res, pathname) {
       return sendJson(res, 200, saved);
     }
 
+    // Investments
+    const VALID_INV_CATEGORIES = new Set([
+      'fixed_income',
+      'stocks',
+      'real_estate',
+      'funds',
+      'crypto',
+      'pension',
+      'other',
+    ]);
+
+    if (pathname === '/api/investments' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const name = String(body.name || '').trim();
+      const category = VALID_INV_CATEGORIES.has(body.category) ? body.category : 'other';
+      const currentBalance = Math.max(0, Number(body.current_balance) || 0);
+      if (!name) return sendError(res, 400, 'Informe o nome do investimento.');
+      const now = new Date().toISOString();
+      const created = {
+        id: crypto.randomUUID(),
+        name,
+        category,
+        institution: body.institution && String(body.institution).trim() ? String(body.institution).trim() : null,
+        current_balance: Math.round(currentBalance * 100) / 100,
+        notes: body.notes && String(body.notes).trim() ? String(body.notes).trim() : null,
+        is_archived: false,
+        created_at: now,
+        updated_at: now,
+      };
+      if (!Array.isArray(db.investments)) db.investments = [];
+      db.investments.push(created);
+      await saveDbAndBroadcast();
+      return sendJson(res, 201, created);
+    }
+
+    const invMatch = pathname.match(/^\/api\/investments\/([^/]+)$/);
+    if (invMatch && req.method === 'PATCH') {
+      const id = decodeURIComponent(invMatch[1]);
+      if (!Array.isArray(db.investments)) db.investments = [];
+      const idx = db.investments.findIndex((i) => i.id === id);
+      if (idx < 0) return sendError(res, 404, 'Investimento não encontrado.');
+      const body = await readJsonBody(req);
+      const current = db.investments[idx];
+      const nextName = body.name !== undefined ? String(body.name).trim() : current.name;
+      if (!nextName) return sendError(res, 400, 'Nome do investimento não pode ser vazio.');
+      const updated = {
+        ...current,
+        name: nextName,
+        category:
+          body.category !== undefined && VALID_INV_CATEGORIES.has(body.category)
+            ? body.category
+            : current.category,
+        institution:
+          body.institution !== undefined
+            ? body.institution && String(body.institution).trim()
+              ? String(body.institution).trim()
+              : null
+            : current.institution,
+        current_balance:
+          body.current_balance !== undefined
+            ? Math.max(0, Math.round((Number(body.current_balance) || 0) * 100) / 100)
+            : current.current_balance,
+        notes:
+          body.notes !== undefined
+            ? body.notes && String(body.notes).trim()
+              ? String(body.notes).trim()
+              : null
+            : current.notes,
+        is_archived:
+          body.is_archived !== undefined ? Boolean(body.is_archived) : current.is_archived,
+        updated_at: new Date().toISOString(),
+      };
+      db.investments[idx] = updated;
+      await saveDbAndBroadcast();
+      return sendJson(res, 200, updated);
+    }
+
+    if (invMatch && req.method === 'DELETE') {
+      const id = decodeURIComponent(invMatch[1]);
+      if (!Array.isArray(db.investments)) db.investments = [];
+      if (!Array.isArray(db.investmentMovements)) db.investmentMovements = [];
+      db.investments = db.investments.filter((i) => i.id !== id);
+      db.investmentMovements = db.investmentMovements.filter((m) => m.investment_id !== id);
+      await saveDbAndBroadcast();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // Investment movements
+    if (pathname === '/api/investment-movements' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      if (!Array.isArray(db.investments)) db.investments = [];
+      if (!Array.isArray(db.investmentMovements)) db.investmentMovements = [];
+      const investmentId = String(body.investment_id || '');
+      const type = body.type === 'redemption' ? 'redemption' : 'contribution';
+      const amount = Number(body.amount);
+      const date = String(body.date || '').slice(0, 10);
+      if (!investmentId || !(amount > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return sendError(res, 400, 'Dados da movimentação inválidos.');
+      }
+      const invIdx = db.investments.findIndex((i) => i.id === investmentId);
+      if (invIdx < 0) return sendError(res, 404, 'Investimento não encontrado.');
+      const now = new Date().toISOString();
+      const created = {
+        id: crypto.randomUUID(),
+        investment_id: investmentId,
+        type,
+        amount: Math.round(amount * 100) / 100,
+        date,
+        notes: body.notes && String(body.notes).trim() ? String(body.notes).trim() : null,
+        created_at: now,
+      };
+      db.investmentMovements.push(created);
+
+      if (body.syncBalance !== false) {
+        const current = Number(db.investments[invIdx].current_balance) || 0;
+        const next =
+          type === 'contribution'
+            ? Math.round((current + created.amount) * 100) / 100
+            : Math.max(0, Math.round((current - created.amount) * 100) / 100);
+        db.investments[invIdx] = {
+          ...db.investments[invIdx],
+          current_balance: next,
+          updated_at: now,
+        };
+      }
+
+      await saveDbAndBroadcast();
+      return sendJson(res, 201, created);
+    }
+
+    const invMovMatch = pathname.match(/^\/api\/investment-movements\/([^/]+)$/);
+    if (invMovMatch && req.method === 'PATCH') {
+      const id = decodeURIComponent(invMovMatch[1]);
+      if (!Array.isArray(db.investmentMovements)) db.investmentMovements = [];
+      const idx = db.investmentMovements.findIndex((m) => m.id === id);
+      if (idx < 0) return sendError(res, 404, 'Movimentação não encontrada.');
+      const body = await readJsonBody(req);
+      const current = db.investmentMovements[idx];
+      const updated = {
+        ...current,
+        investment_id:
+          body.investment_id !== undefined ? String(body.investment_id) : current.investment_id,
+        type:
+          body.type !== undefined
+            ? body.type === 'redemption'
+              ? 'redemption'
+              : 'contribution'
+            : current.type,
+        amount:
+          body.amount !== undefined
+            ? Math.round(Number(body.amount) * 100) / 100
+            : current.amount,
+        date: body.date !== undefined ? String(body.date).slice(0, 10) : current.date,
+        notes:
+          body.notes !== undefined
+            ? body.notes && String(body.notes).trim()
+              ? String(body.notes).trim()
+              : null
+            : current.notes,
+      };
+      db.investmentMovements[idx] = updated;
+      await saveDbAndBroadcast();
+      return sendJson(res, 200, updated);
+    }
+
+    if (invMovMatch && req.method === 'DELETE') {
+      const id = decodeURIComponent(invMovMatch[1]);
+      if (!Array.isArray(db.investmentMovements)) db.investmentMovements = [];
+      if (!Array.isArray(db.investments)) db.investments = [];
+      const revertBalance = reqUrl?.searchParams?.get('revertBalance') === '1';
+      const target = db.investmentMovements.find((m) => m.id === id);
+      db.investmentMovements = db.investmentMovements.filter((m) => m.id !== id);
+      if (revertBalance && target) {
+        const invIdx = db.investments.findIndex((i) => i.id === target.investment_id);
+        if (invIdx >= 0) {
+          const current = Number(db.investments[invIdx].current_balance) || 0;
+          const next =
+            target.type === 'contribution'
+              ? Math.max(0, Math.round((current - Number(target.amount)) * 100) / 100)
+              : Math.round((current + Number(target.amount)) * 100) / 100;
+          db.investments[invIdx] = {
+            ...db.investments[invIdx],
+            current_balance: next,
+            updated_at: new Date().toISOString(),
+          };
+        }
+      }
+      await saveDbAndBroadcast();
+      return sendJson(res, 200, { ok: true });
+    }
+
     return sendError(res, 404, 'Rota da API não encontrada.');
   } catch (err) {
     console.error('[local-server] Erro em', pathname, err);
@@ -895,7 +1159,7 @@ function serveStatic(res, pathname) {
 const server = http.createServer((req, res) => {
   const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   if (reqUrl.pathname.startsWith('/api/')) {
-    void handleApi(req, res, reqUrl.pathname);
+    void handleApi(req, res, reqUrl.pathname, reqUrl);
     return;
   }
   serveStatic(res, reqUrl.pathname);

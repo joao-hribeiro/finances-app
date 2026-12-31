@@ -270,9 +270,19 @@ export function PluggySyncCard() {
       const res = await triggerPluggySync();
       await Promise.all([loadData(), refreshAll({ silent: true })]);
       const warningSuffix = res.warnings.length > 0 ? ` (${res.warnings[0]})` : '';
+      const syncedAssets = res.syncedInvestmentAssets ?? 0;
+      const importedInvs = res.importedInvestments ?? 0;
+      const invParts: string[] = [];
+      if (syncedAssets > 0) {
+        invParts.push(`${syncedAssets} ${syncedAssets === 1 ? 'ativo' : 'ativos'}`);
+      }
+      if (importedInvs > 0) {
+        invParts.push(`${importedInvs} ${importedInvs === 1 ? 'mov. invest.' : 'movs. invest.'}`);
+      }
+      const invSuffix = invParts.length > 0 ? ` · ${invParts.join(', ')}` : '';
       setFeedback({
         type: 'success',
-        text: `${res.imported} novas · ${res.skippedDuplicates} duplicadas · ${res.skippedFiltered} filtradas. Revisar: ${res.classifiedBy.fallback}.${warningSuffix}`,
+        text: `${res.imported} novas${invSuffix} · ${res.skippedDuplicates} duplicadas · ${res.skippedFiltered} filtradas. Revisar: ${res.classifiedBy.fallback}.${warningSuffix}`,
       });
     } catch (err) {
       await loadData();
