@@ -180,6 +180,8 @@ export async function listAccounts(apiKey, itemId, baseUrl) {
     balance:
       typeof acc.balance === 'number' && Number.isFinite(acc.balance) ? acc.balance : null,
     currencyCode: acc.currencyCode ? String(acc.currencyCode) : 'BRL',
+    taxNumber: acc.taxNumber ? String(acc.taxNumber) : null,
+    owner: acc.owner ? String(acc.owner) : null,
   }));
 }
 

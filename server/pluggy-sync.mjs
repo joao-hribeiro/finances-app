@@ -40,6 +40,31 @@ const INTERNAL_TRANSFER_PATTERNS = [
   'resgate dinheiro guardado',
   'caixinha',
   'transferencia entre contas proprias',
+  'mesma titularidade',
+  'conta propria',
+  'entre minhas contas',
+  'transferencia interna',
+];
+
+const INTERNAL_TRANSFER_CATEGORY_PATTERNS = [
+  'same person transfer',
+  'internal transfer',
+  'transferencia mesma titularidade',
+  'transferencia entre contas proprias',
+  'transferencia interna',
+];
+
+const TRANSFER_HINT_PATTERNS = [
+  'transferencia',
+  'transfer',
+  'pix',
+  'ted',
+  'doc',
+  'deposito',
+  'enviada',
+  'enviado',
+  'recebida',
+  'recebido',
 ];
 
 function ensureDir(dirPath) {
@@ -305,12 +330,101 @@ function extractPayerName(rawTx) {
   );
 }
 
+function stripAccentsLower(text) {
+  return String(text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function extractFullDocumentDigits(rawValue) {
+  if (typeof rawValue !== 'string') return '';
+  const trimmed = rawValue.trim();
+  if (!trimmed || trimmed.includes('*')) return '';
+  const digits = trimmed.replace(/\D/g, '');
+  return digits.length === 11 || digits.length === 14 ? digits : '';
+}
+
+function extractCounterpartyDocs(rawTx) {
+  const pd = rawTx?.paymentData;
+  if (!pd || typeof pd !== 'object') {
+    return { payerDoc: '', receiverDoc: '', hasPaymentData: false };
+  }
+  const payerDoc = extractFullDocumentDigits(pd.payer?.documentNumber?.value);
+  const receiverDoc = extractFullDocumentDigits(pd.receiver?.documentNumber?.value);
+  return { payerDoc, receiverDoc, hasPaymentData: true };
+}
+
 function isBillPayment(normText) {
   return BILL_PAYMENT_PATTERNS.some((p) => normText.includes(p));
 }
 
-function isInternalTransfer(normText) {
-  return INTERNAL_TRANSFER_PATTERNS.some((p) => normText.includes(p));
+function isInternalTransfer(normText, rawCategory = '') {
+  if (INTERNAL_TRANSFER_PATTERNS.some((p) => normText.includes(p))) return true;
+  const catLower = stripAccentsLower(rawCategory);
+  if (catLower && INTERNAL_TRANSFER_CATEGORY_PATTERNS.some((p) => catLower.includes(p))) {
+    return true;
+  }
+  return false;
+}
+
+function isSameOwnerByDocument({ type, payerDoc, receiverDoc }, ownTaxNumbers) {
+  if (payerDoc && receiverDoc && payerDoc === receiverDoc) return true;
+  if (ownTaxNumbers.size === 0) return false;
+  if (type === 'expense' && receiverDoc && ownTaxNumbers.has(receiverDoc)) return true;
+  if (type === 'income' && payerDoc && ownTaxNumbers.has(payerDoc)) return true;
+  return false;
+}
+
+function isTransferLikeCandidate(candidate) {
+  if (candidate.hasPaymentData) return true;
+  const catLower = stripAccentsLower(candidate.pluggyCategory);
+  if (catLower.includes('transfer')) return true;
+  const rawLower = stripAccentsLower(candidate.rawDescription);
+  return TRANSFER_HINT_PATTERNS.some((p) => rawLower.includes(p));
+}
+
+function dateDiffDays(aIso, bIso) {
+  const aMs = Date.parse(`${aIso}T00:00:00Z`);
+  const bMs = Date.parse(`${bIso}T00:00:00Z`);
+  if (Number.isNaN(aMs) || Number.isNaN(bMs)) return Infinity;
+  return Math.abs(Math.round((aMs - bMs) / (24 * 60 * 60 * 1000)));
+}
+
+function findInternalTransferPairExternalIds(pool) {
+  const paired = new Set();
+  const bankItems = pool.filter((c) => c.accountType !== 'CREDIT');
+  const expenses = bankItems.filter((c) => c.type === 'expense');
+  const incomes = bankItems.filter((c) => c.type === 'income');
+
+  const potentialPairs = [];
+  for (let ei = 0; ei < expenses.length; ei += 1) {
+    const exp = expenses[ei];
+    if (!isTransferLikeCandidate(exp)) continue;
+    for (let ii = 0; ii < incomes.length; ii += 1) {
+      const inc = incomes[ii];
+      if (exp.accountId === inc.accountId) continue;
+      if (exp.amount !== inc.amount) continue;
+      if (!isTransferLikeCandidate(inc)) continue;
+      const diff = dateDiffDays(exp.date, inc.date);
+      if (diff <= 1) {
+        potentialPairs.push({ ei, ii, diff });
+      }
+    }
+  }
+
+  potentialPairs.sort((a, b) => a.diff - b.diff);
+  const usedExp = new Set();
+  const usedInc = new Set();
+  for (const pair of potentialPairs) {
+    if (usedExp.has(pair.ei) || usedInc.has(pair.ii)) continue;
+    usedExp.add(pair.ei);
+    usedInc.add(pair.ii);
+    paired.add(expenses[pair.ei].externalId);
+    paired.add(incomes[pair.ii].externalId);
+  }
+  return paired;
 }
 
 function formatAutoSourceLabel(source) {
@@ -328,7 +442,7 @@ function formatAutoSourceLabel(source) {
   }
 }
 
-function normalizePluggyTransaction(rawTx, account, config) {
+function normalizePluggyTransaction(rawTx, account, config, ownTaxNumbers = new Set()) {
   if (!rawTx || rawTx.id === undefined || rawTx.id === null) {
     return { skip: 'invalid' };
   }
@@ -352,12 +466,17 @@ function normalizePluggyTransaction(rawTx, account, config) {
   const payerName = extractPayerName(rawTx);
   const merchantName =
     rawTx.merchant?.name || rawTx.merchant?.businessName || '';
+  const pluggyCategory = typeof rawTx.category === 'string' ? rawTx.category : '';
   const combinedNorm = normalizeText([rawDescription, merchantName, payerName].filter(Boolean).join(' '));
+  const rawCombinedLower = stripAccentsLower([rawDescription, merchantName, payerName].filter(Boolean).join(' '));
 
-  if (config.ignoreCreditCardPayments && isBillPayment(combinedNorm)) {
+  if (config.ignoreCreditCardPayments && (isBillPayment(combinedNorm) || isBillPayment(rawCombinedLower))) {
     return { skip: 'filtered' };
   }
-  if (config.ignoreInternalTransfers && isInternalTransfer(combinedNorm)) {
+  if (
+    config.ignoreInternalTransfers &&
+    (isInternalTransfer(combinedNorm, pluggyCategory) || isInternalTransfer(rawCombinedLower, pluggyCategory))
+  ) {
     return { skip: 'filtered' };
   }
 
@@ -379,6 +498,15 @@ function normalizePluggyTransaction(rawTx, account, config) {
     } else {
       type = 'expense';
     }
+  }
+
+  const { payerDoc, receiverDoc, hasPaymentData } = extractCounterpartyDocs(rawTx);
+  if (
+    config.ignoreInternalTransfers &&
+    accountType !== 'CREDIT' &&
+    isSameOwnerByDocument({ type, payerDoc, receiverDoc }, ownTaxNumbers)
+  ) {
+    return { skip: 'filtered' };
   }
 
   const amount = round2(Math.abs(rawAmount));
@@ -411,6 +539,9 @@ function normalizePluggyTransaction(rawTx, account, config) {
   return {
     skip: null,
     externalId: `pluggy:${String(rawTx.id)}`,
+    accountId: String(account.id),
+    accountType,
+    hasPaymentData,
     title,
     amount,
     type,
@@ -424,7 +555,7 @@ function normalizePluggyTransaction(rawTx, account, config) {
     rawDescription,
     merchantName,
     payerName,
-    pluggyCategory: typeof rawTx.category === 'string' ? rawTx.category : '',
+    pluggyCategory,
     mcc: cc?.payeeMCC ?? null,
     createdAt:
       typeof rawTx.date === 'string' && !Number.isNaN(Date.parse(rawTx.date))
@@ -518,18 +649,25 @@ export async function syncPluggyNow({
         .filter((id) => typeof id === 'string' && id.length > 0)
     );
 
+    const ownTaxNumbers = new Set(
+      accounts
+        .map((acc) => extractFullDocumentDigits(acc.taxNumber))
+        .filter(Boolean)
+    );
+
     let fetched = 0;
     let skippedDuplicates = 0;
     let skippedFiltered = 0;
     let skippedInvalid = 0;
-    const candidates = [];
+    const normalizedPool = [];
+    const seenExternalInPool = new Set();
 
     for (const account of targetAccounts) {
       const rawTxs = await listTransactions(apiKey, account.id, { from, to, baseUrl });
       fetched += rawTxs.length;
 
       for (const rawTx of rawTxs) {
-        const normalized = normalizePluggyTransaction(rawTx, account, cfg);
+        const normalized = normalizePluggyTransaction(rawTx, account, cfg, ownTaxNumbers);
         if (normalized.skip === 'invalid') {
           skippedInvalid += 1;
           continue;
@@ -538,13 +676,31 @@ export async function syncPluggyNow({
           skippedFiltered += 1;
           continue;
         }
-        if (existingExternalIds.has(normalized.externalId)) {
+        if (seenExternalInPool.has(normalized.externalId)) {
           skippedDuplicates += 1;
           continue;
         }
-        existingExternalIds.add(normalized.externalId);
-        candidates.push(normalized);
+        seenExternalInPool.add(normalized.externalId);
+        normalizedPool.push(normalized);
       }
+    }
+
+    const internalPairIds = cfg.ignoreInternalTransfers
+      ? findInternalTransferPairExternalIds(normalizedPool)
+      : new Set();
+
+    const candidates = [];
+    for (const normalized of normalizedPool) {
+      if (internalPairIds.has(normalized.externalId)) {
+        skippedFiltered += 1;
+        continue;
+      }
+      if (existingExternalIds.has(normalized.externalId)) {
+        skippedDuplicates += 1;
+        continue;
+      }
+      existingExternalIds.add(normalized.externalId);
+      candidates.push(normalized);
     }
 
     let imported = 0;

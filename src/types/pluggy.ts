@@ -9,6 +9,8 @@ export interface PluggyAccountSummary {
   number: string | null;
   balance: number | null;
   currencyCode: string;
+  taxNumber?: string | null;
+  owner?: string | null;
 }
 
 export interface PluggySyncBreakdown {

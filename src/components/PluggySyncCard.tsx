@@ -658,7 +658,7 @@ export function PluggySyncCard() {
             </View>
 
             <View style={styles.switchRow}>
-              <Text style={styles.switchLabel}>Ignorar Caixinha / RDB interno</Text>
+              <Text style={styles.switchLabel}>Ignorar transferências entre minhas contas / RDB</Text>
               <Switch
                 value={ignoreInternalTransfers}
                 onValueChange={setIgnoreInternalTransfers}

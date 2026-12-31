@@ -20,8 +20,14 @@ export interface PluggyRawTransaction {
     businessName?: string;
   } | null;
   paymentData?: {
-    payer?: { name?: string };
-    receiver?: { name?: string };
+    payer?: {
+      name?: string;
+      documentNumber?: { value?: string; type?: string } | null;
+    };
+    receiver?: {
+      name?: string;
+      documentNumber?: { value?: string; type?: string } | null;
+    };
     payerName?: string;
   } | null;
   creditCardMetadata?: {

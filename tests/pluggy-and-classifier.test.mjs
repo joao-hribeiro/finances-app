@@ -447,6 +447,175 @@ describe('Sincronização Meu Pluggy (E2E com mock HTTP)', () => {
     assert.equal(second.skippedDuplicates, 4);
     assert.equal(db.transactions.length, 4);
   });
+
+  it('desconsidera movimentações entre contas próprias (par entre contas, mesmo CPF e categoria)', async () => {
+    const transferTempDir = makeTempDir('financeiro-pluggy-transfers-');
+    const transferServer = http.createServer((req, res) => {
+      const url = new URL(req.url || '/', 'http://127.0.0.1');
+      if (req.method === 'POST' && url.pathname === '/auth') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ apiKey: 'transfer-api-key' }));
+        return;
+      }
+      if (url.pathname === '/accounts') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            results: [
+              { id: 'acc-nubank', type: 'BANK', name: 'Nubank', currencyCode: 'BRL', taxNumber: '123.456.789-00' },
+              { id: 'acc-itau', type: 'BANK', name: 'Itaú', currencyCode: 'BRL', taxNumber: '123.456.789-00' },
+              { id: 'acc-card-2', type: 'CREDIT', name: 'Cartão', currencyCode: 'BRL' },
+            ],
+          })
+        );
+        return;
+      }
+      if (url.pathname === '/v2/transactions') {
+        const accountId = url.searchParams.get('accountId');
+        const byAccount = {
+          'acc-nubank': [
+            // Par Pix mesmo dia entre contas (deve filtrar ambos)
+            {
+              id: 'tr-pix-out',
+              date: '2026-12-10T10:00:00.000Z',
+              description: 'Transferência enviada pelo Pix - Conta Itaú',
+              amount: -500,
+              type: 'DEBIT',
+              status: 'POSTED',
+            },
+            // Par TED com diferença de 1 dia (deve filtrar ambos)
+            {
+              id: 'tr-ted-out',
+              date: '2026-12-11T18:00:00.000Z',
+              description: 'TED enviada',
+              amount: -200,
+              type: 'DEBIT',
+              status: 'POSTED',
+            },
+            // Mesmo CPF sem par na mesma sincronização (deve filtrar)
+            {
+              id: 'tr-same-cpf',
+              date: '2026-12-12T09:00:00.000Z',
+              description: 'Transferência enviada pelo Pix',
+              paymentData: {
+                payer: { name: 'Usuário', documentNumber: { value: '123.456.789-00' } },
+                receiver: { name: 'Usuário', documentNumber: { value: '12345678900' } },
+              },
+              amount: -150,
+              type: 'DEBIT',
+              status: 'POSTED',
+            },
+            // Categoria Pluggy de transferência mesma titularidade (deve filtrar)
+            {
+              id: 'tr-cat',
+              date: '2026-12-13T09:00:00.000Z',
+              description: 'Movimentação conta',
+              category: 'Same person transfer',
+              amount: -90,
+              type: 'DEBIT',
+              status: 'POSTED',
+            },
+            // Coincidência NÃO transferência: compra no débito na padaria (deve manter)
+            {
+              id: 'keep-padaria',
+              date: '2026-12-14T08:00:00.000Z',
+              description: 'Compra no débito - Padaria Central',
+              amount: -25,
+              type: 'DEBIT',
+              status: 'POSTED',
+            },
+            // Despesa que bate com estorno no cartão (não deve parear com CREDIT card)
+            {
+              id: 'keep-bank-vs-card',
+              date: '2026-12-15T10:00:00.000Z',
+              description: 'Transferência enviada pelo Pix - Loja X',
+              amount: -77,
+              type: 'DEBIT',
+              status: 'POSTED',
+            },
+          ],
+          'acc-itau': [
+            {
+              id: 'tr-pix-in',
+              date: '2026-12-10T10:05:00.000Z',
+              description: 'Transferência recebida pelo Pix - Conta Nubank',
+              amount: 500,
+              type: 'CREDIT',
+              status: 'POSTED',
+            },
+            {
+              id: 'tr-ted-in',
+              date: '2026-12-12T08:00:00.000Z',
+              description: 'TED recebida',
+              amount: 200,
+              type: 'CREDIT',
+              status: 'POSTED',
+            },
+            // Coincidência de valor/data com a padaria, mas padaria não é transferência (deve manter)
+            {
+              id: 'keep-reembolso',
+              date: '2026-12-14T12:00:00.000Z',
+              description: 'Transferência recebida pelo Pix - João Amigo',
+              amount: 25,
+              type: 'CREDIT',
+              status: 'POSTED',
+            },
+          ],
+          'acc-card-2': [
+            {
+              id: 'keep-card-refund',
+              date: '2026-12-15T11:00:00.000Z',
+              description: 'Estorno Loja X',
+              amount: -77,
+              type: 'CREDIT',
+              status: 'POSTED',
+            },
+          ],
+        };
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ results: byAccount[accountId] || [], next: null }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const url = await listenServer(transferServer);
+    try {
+      clearAuthCache();
+      savePluggyConfig(transferTempDir, {
+        clientId: 'cid-t',
+        clientSecret: 'csec-t',
+        itemId: 'item-t',
+        syncDays: 90,
+        ignoreCreditCardPayments: true,
+        ignoreInternalTransfers: true,
+      });
+
+      const dbOn = { categories: makeCategories(), transactions: [], fixedExpenses: [], fixedExpensePayments: [] };
+      const resOn = await syncPluggyNow({ db: dbOn, dataDir: transferTempDir, baseUrl: url });
+      assert.equal(resOn.fetched, 10);
+      assert.equal(resOn.skippedFiltered, 6);
+      assert.equal(resOn.imported, 4);
+      const importedIds = dbOn.transactions.map((t) => t.external_id).sort();
+      assert.deepEqual(importedIds, [
+        'pluggy:keep-bank-vs-card',
+        'pluggy:keep-card-refund',
+        'pluggy:keep-padaria',
+        'pluggy:keep-reembolso',
+      ]);
+
+      // Quando desativado, nada deve ser filtrado como transferência interna
+      savePluggyConfig(transferTempDir, { ignoreInternalTransfers: false });
+      const dbOff = { categories: makeCategories(), transactions: [], fixedExpenses: [], fixedExpensePayments: [] };
+      const resOff = await syncPluggyNow({ db: dbOff, dataDir: transferTempDir, baseUrl: url });
+      assert.equal(resOff.skippedFiltered, 0);
+      assert.equal(resOff.imported, 10);
+    } finally {
+      await closeServer(transferServer);
+      fs.rmSync(transferTempDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('API do servidor local (segurança, aprendizado automático e reclassificação)', () => {

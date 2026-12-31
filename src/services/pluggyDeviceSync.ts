@@ -58,7 +58,76 @@ const INTERNAL_TRANSFER_PATTERNS = [
   'resgate dinheiro guardado',
   'caixinha',
   'transferencia entre contas proprias',
+  'mesma titularidade',
+  'conta propria',
+  'entre minhas contas',
+  'transferencia interna',
 ];
+
+const INTERNAL_TRANSFER_CATEGORY_PATTERNS = [
+  'same person transfer',
+  'internal transfer',
+  'transferencia mesma titularidade',
+  'transferencia entre contas proprias',
+  'transferencia interna',
+];
+
+const TRANSFER_HINT_PATTERNS = [
+  'transferencia',
+  'transfer',
+  'pix',
+  'ted',
+  'doc',
+  'deposito',
+  'enviada',
+  'enviado',
+  'recebida',
+  'recebido',
+];
+
+function stripAccentsLower(text: string): string {
+  return String(text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function extractFullDocumentDigits(rawValue?: string | null): string {
+  if (typeof rawValue !== 'string') return '';
+  const trimmed = rawValue.trim();
+  if (!trimmed || trimmed.includes('*')) return '';
+  const digits = trimmed.replace(/\D/g, '');
+  return digits.length === 11 || digits.length === 14 ? digits : '';
+}
+
+function isInternalTransferText(normText: string, rawCategory: string): boolean {
+  if (INTERNAL_TRANSFER_PATTERNS.some((p) => normText.includes(p))) return true;
+  const catLower = stripAccentsLower(rawCategory);
+  return Boolean(
+    catLower && INTERNAL_TRANSFER_CATEGORY_PATTERNS.some((p) => catLower.includes(p))
+  );
+}
+
+function isSameOwnerByDocument(
+  type: TransactionType,
+  payerDoc: string,
+  receiverDoc: string,
+  ownTaxNumbers: Set<string>
+): boolean {
+  if (payerDoc && receiverDoc && payerDoc === receiverDoc) return true;
+  if (ownTaxNumbers.size === 0) return false;
+  if (type === 'expense' && receiverDoc && ownTaxNumbers.has(receiverDoc)) return true;
+  if (type === 'income' && payerDoc && ownTaxNumbers.has(payerDoc)) return true;
+  return false;
+}
+
+function dateDiffDays(aIso: string, bIso: string): number {
+  const aMs = Date.parse(`${aIso}T00:00:00Z`);
+  const bMs = Date.parse(`${bIso}T00:00:00Z`);
+  if (Number.isNaN(aMs) || Number.isNaN(bMs)) return Infinity;
+  return Math.abs(Math.round((aMs - bMs) / (24 * 60 * 60 * 1000)));
+}
 
 interface StoredPluggyConfig {
   clientId?: string;
@@ -517,6 +586,8 @@ async function fetchPluggyAccounts(
       balance:
         typeof acc.balance === 'number' && Number.isFinite(acc.balance) ? acc.balance : null,
       currencyCode: typeof acc.currencyCode === 'string' ? acc.currencyCode : 'BRL',
+      taxNumber: typeof acc.taxNumber === 'string' ? acc.taxNumber : null,
+      owner: typeof acc.owner === 'string' ? acc.owner : null,
     };
   });
 }
@@ -725,6 +796,9 @@ export async function syncPluggyOnDevice(options?: {
 
     interface Candidate {
       externalId: string;
+      accountId: string;
+      accountType: string;
+      hasPaymentData: boolean;
       title: string;
       amount: number;
       type: TransactionType;
@@ -742,7 +816,11 @@ export async function syncPluggyOnDevice(options?: {
       mcc: number | string | null;
     }
 
-    const candidates: Candidate[] = [];
+    const ownTaxNumbers = new Set(
+      accounts.map((acc) => extractFullDocumentDigits(acc.taxNumber)).filter(Boolean)
+    );
+    const normalizedPool: Candidate[] = [];
+    const seenExternalInPool = new Set<string>();
 
     for (const account of targetAccounts) {
       const rawTxs = await fetchPluggyTransactions(apiKey, account.id, from, to);
@@ -776,15 +854,26 @@ export async function syncPluggyOnDevice(options?: {
           rawTx.paymentData?.payerName ||
           '';
         const merchantName = rawTx.merchant?.name || rawTx.merchant?.businessName || '';
+        const pluggyCategory = typeof rawTx.category === 'string' ? rawTx.category : '';
         const combinedNorm = normalizeText(
           [rawDescription, merchantName, payerName].filter(Boolean).join(' ')
         );
+        const rawCombinedLower = stripAccentsLower(
+          [rawDescription, merchantName, payerName].filter(Boolean).join(' ')
+        );
 
-        if (ignoreBill && BILL_PAYMENT_PATTERNS.some((p) => combinedNorm.includes(p))) {
+        if (
+          ignoreBill &&
+          BILL_PAYMENT_PATTERNS.some((p) => combinedNorm.includes(p) || rawCombinedLower.includes(p))
+        ) {
           skippedFiltered += 1;
           continue;
         }
-        if (ignoreInternal && INTERNAL_TRANSFER_PATTERNS.some((p) => combinedNorm.includes(p))) {
+        if (
+          ignoreInternal &&
+          (isInternalTransferText(combinedNorm, pluggyCategory) ||
+            isInternalTransferText(rawCombinedLower, pluggyCategory))
+        ) {
           skippedFiltered += 1;
           continue;
         }
@@ -802,6 +891,19 @@ export async function syncPluggyOnDevice(options?: {
           type = 'income';
         }
 
+        const pd = rawTx.paymentData;
+        const hasPaymentData = Boolean(pd && typeof pd === 'object');
+        const payerDoc = extractFullDocumentDigits(pd?.payer?.documentNumber?.value);
+        const receiverDoc = extractFullDocumentDigits(pd?.receiver?.documentNumber?.value);
+        if (
+          ignoreInternal &&
+          accountType !== 'CREDIT' &&
+          isSameOwnerByDocument(type, payerDoc, receiverDoc, ownTaxNumbers)
+        ) {
+          skippedFiltered += 1;
+          continue;
+        }
+
         const amount = round2(Math.abs(rawAmount));
         if (!(amount > 0)) {
           skippedInvalid += 1;
@@ -809,11 +911,11 @@ export async function syncPluggyOnDevice(options?: {
         }
 
         const externalId = `pluggy:${String(rawTx.id)}`;
-        if (existingExternalIds.has(externalId)) {
+        if (seenExternalInPool.has(externalId)) {
           skippedDuplicates += 1;
           continue;
         }
-        existingExternalIds.add(externalId);
+        seenExternalInPool.add(externalId);
 
         const title = cleanTransactionTitle(rawTx);
         const cc = rawTx.creditCardMetadata;
@@ -837,8 +939,11 @@ export async function syncPluggyOnDevice(options?: {
             )
           : null;
 
-        candidates.push({
+        normalizedPool.push({
           externalId,
+          accountId: String(account.id),
+          accountType,
+          hasPaymentData,
           title,
           amount,
           type,
@@ -852,10 +957,65 @@ export async function syncPluggyOnDevice(options?: {
           rawDescription,
           merchantName,
           payerName,
-          pluggyCategory: typeof rawTx.category === 'string' ? rawTx.category : '',
+          pluggyCategory,
           mcc: cc?.payeeMCC ?? null,
         });
       }
+    }
+
+    const isTransferLike = (c: Candidate) => {
+      if (c.hasPaymentData) return true;
+      if (stripAccentsLower(c.pluggyCategory).includes('transfer')) return true;
+      const rawLower = stripAccentsLower(c.rawDescription);
+      return TRANSFER_HINT_PATTERNS.some((p) => rawLower.includes(p));
+    };
+
+    const internalPairIds = new Set<string>();
+    if (ignoreInternal) {
+      const bankItems = normalizedPool.filter((c) => c.accountType !== 'CREDIT');
+      const expenses = bankItems.filter((c) => c.type === 'expense');
+      const incomes = bankItems.filter((c) => c.type === 'income');
+      const potentialPairs: { ei: number; ii: number; diff: number }[] = [];
+
+      for (let ei = 0; ei < expenses.length; ei += 1) {
+        const exp = expenses[ei];
+        if (!isTransferLike(exp)) continue;
+        for (let ii = 0; ii < incomes.length; ii += 1) {
+          const inc = incomes[ii];
+          if (exp.accountId === inc.accountId) continue;
+          if (exp.amount !== inc.amount) continue;
+          if (!isTransferLike(inc)) continue;
+          const diff = dateDiffDays(exp.date, inc.date);
+          if (diff <= 1) {
+            potentialPairs.push({ ei, ii, diff });
+          }
+        }
+      }
+
+      potentialPairs.sort((a, b) => a.diff - b.diff);
+      const usedExp = new Set<number>();
+      const usedInc = new Set<number>();
+      for (const pair of potentialPairs) {
+        if (usedExp.has(pair.ei) || usedInc.has(pair.ii)) continue;
+        usedExp.add(pair.ei);
+        usedInc.add(pair.ii);
+        internalPairIds.add(expenses[pair.ei].externalId);
+        internalPairIds.add(incomes[pair.ii].externalId);
+      }
+    }
+
+    const candidates: Candidate[] = [];
+    for (const normalized of normalizedPool) {
+      if (internalPairIds.has(normalized.externalId)) {
+        skippedFiltered += 1;
+        continue;
+      }
+      if (existingExternalIds.has(normalized.externalId)) {
+        skippedDuplicates += 1;
+        continue;
+      }
+      existingExternalIds.add(normalized.externalId);
+      candidates.push(normalized);
     }
 
     let imported = 0;
