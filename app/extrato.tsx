@@ -9,9 +9,17 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Copy, Pencil, Search, Trash2, X } from 'lucide-react-native';
+import { Copy, Pencil, Search, SlidersHorizontal, Trash2, X } from 'lucide-react-native';
 import { CategoryIcon } from '@/components/CategoryIcon';
 import { ConfirmModal, type ConfirmAction } from '@/components/ConfirmModal';
+import {
+  countActiveExtratoSettings,
+  DEFAULT_EXTRATO_VIEW_SETTINGS,
+  ExtratoFiltersModal,
+  SORT_OPTIONS,
+  TYPE_FILTER_OPTIONS,
+  type ExtratoViewSettings,
+} from '@/components/ExtratoFiltersModal';
 import { PeriodFilter } from '@/components/PeriodFilter';
 import { RepeatIncomeModal } from '@/components/RepeatIncomeModal';
 import { useFinance } from '@/hooks/useFinance';
@@ -26,8 +34,6 @@ import { hexWithAlpha, resolveCategoryColor } from '@/utils/categoryColors';
 import { formatBRL } from '@/utils/currency';
 import { formatDateHeaderPt } from '@/utils/dates';
 import { formatTransactionDisplayTitle } from '@/utils/installments';
-
-type TypeFilter = 'all' | 'eventual' | 'installment' | 'income';
 
 export default function ExtratoScreen() {
   const { isMobile, isDesktop } = useResponsive();
@@ -47,8 +53,10 @@ export default function ExtratoScreen() {
   } = useFinance();
 
   const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
-  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [viewSettings, setViewSettings] = useState<ExtratoViewSettings>(
+    DEFAULT_EXTRATO_VIEW_SETTINGS
+  );
+  const [filtersModalVisible, setFiltersModalVisible] = useState(false);
   const [repeatModalVisible, setRepeatModalVisible] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
@@ -62,7 +70,11 @@ export default function ExtratoScreen() {
 
   const filteredTransactions = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return periodTransactions.filter((tx) => {
+    const { typeFilter, selectedCategoryIds, sortBy } = viewSettings;
+    const categorySet =
+      selectedCategoryIds.length > 0 ? new Set(selectedCategoryIds) : null;
+
+    const filtered = periodTransactions.filter((tx) => {
       if (typeFilter === 'eventual' && (tx.type !== 'expense' || tx.is_installment)) {
         return false;
       }
@@ -72,7 +84,7 @@ export default function ExtratoScreen() {
       if (typeFilter === 'income' && tx.type !== 'income') {
         return false;
       }
-      if (categoryFilter !== 'all' && tx.category_id !== categoryFilter) {
+      if (categorySet && !categorySet.has(tx.category_id)) {
         return false;
       }
       if (query) {
@@ -89,7 +101,20 @@ export default function ExtratoScreen() {
       }
       return true;
     });
-  }, [periodTransactions, typeFilter, categoryFilter, search, categoriesMap]);
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'date_asc') {
+        return a.date.localeCompare(b.date);
+      }
+      if (sortBy === 'amount_desc') {
+        return b.amount - a.amount || b.date.localeCompare(a.date);
+      }
+      if (sortBy === 'amount_asc') {
+        return a.amount - b.amount || b.date.localeCompare(a.date);
+      }
+      return b.date.localeCompare(a.date);
+    });
+  }, [periodTransactions, viewSettings, search, categoriesMap]);
 
   const groupedByDate = useMemo(() => {
     const groups = new Map<string, Transaction[]>();
@@ -99,8 +124,9 @@ export default function ExtratoScreen() {
       if (list) list.push(tx);
       else groups.set(key, [tx]);
     }
-    return Array.from(groups.entries()).sort(([a], [b]) => b.localeCompare(a));
-  }, [filteredTransactions]);
+    const direction = viewSettings.sortBy === 'date_asc' ? 1 : -1;
+    return Array.from(groups.entries()).sort(([a], [b]) => direction * a.localeCompare(b));
+  }, [filteredTransactions, viewSettings.sortBy]);
 
   const filteredNetTotal = useMemo(() => {
     return filteredTransactions.reduce(
@@ -170,8 +196,118 @@ export default function ExtratoScreen() {
         },
       ];
 
-  const hasActiveFilters =
-    Boolean(search.trim()) || typeFilter !== 'all' || categoryFilter !== 'all';
+  const activeSettingsCount = countActiveExtratoSettings(viewSettings);
+  const hasActiveFilters = Boolean(search.trim()) || activeSettingsCount > 0;
+
+  const activeTypeLabel =
+    viewSettings.typeFilter !== 'all'
+      ? TYPE_FILTER_OPTIONS.find((opt) => opt.key === viewSettings.typeFilter)?.label
+      : null;
+  const activeSortLabel =
+    viewSettings.sortBy !== 'date_desc'
+      ? SORT_OPTIONS.find((opt) => opt.key === viewSettings.sortBy)?.label
+      : null;
+
+  const resetAllFilters = () => {
+    setSearch('');
+    setViewSettings({
+      ...DEFAULT_EXTRATO_VIEW_SETTINGS,
+      selectedCategoryIds: [],
+    });
+  };
+
+  const renderTransactionRow = (tx: Transaction, idx: number) => {
+    const cat = categoriesMap.get(tx.category_id);
+    const catColor = resolveCategoryColor(cat);
+    const isIncome = tx.type === 'income';
+    return (
+      <View key={tx.id} style={[styles.txRow, idx > 0 && styles.txRowBorder]}>
+        <View
+          style={[
+            styles.txIcon,
+            { backgroundColor: hexWithAlpha(catColor, '16') },
+          ]}
+        >
+          <CategoryIcon name={cat?.icon} size={16} color={catColor} />
+        </View>
+
+        <View style={styles.txBody}>
+          <Text style={styles.txTitle} numberOfLines={1}>
+            {formatTransactionDisplayTitle(tx)}
+          </Text>
+          <View style={styles.txMetaRow}>
+            <View style={[styles.txCatDot, { backgroundColor: catColor }]} />
+            <Text style={styles.txMetaText} numberOfLines={1}>
+              {cat?.name ?? 'Sem categoria'}
+            </Text>
+            {!viewSettings.groupByDate && (
+              <Text style={styles.txDateInline}>
+                · {formatDateHeaderPt(tx.date.slice(0, 10))}
+              </Text>
+            )}
+            {tx.is_installment && (
+              <View style={styles.tag}>
+                <Text style={styles.tagText}>Parcelado</Text>
+              </View>
+            )}
+            {isIncome && (
+              <View style={[styles.tag, styles.tagIncome]}>
+                <Text style={[styles.tagText, { color: colors.positive }]}>
+                  Receita
+                </Text>
+              </View>
+            )}
+          </View>
+          {viewSettings.showNotes && tx.notes ? (
+            <Text style={styles.txNotes} numberOfLines={1}>
+              {tx.notes}
+            </Text>
+          ) : null}
+        </View>
+
+        <View style={styles.txRight}>
+          <Text
+            style={[
+              styles.txAmount,
+              tabularNumsStyle,
+              isIncome
+                ? { color: colors.positive }
+                : { color: colors.negative },
+            ]}
+          >
+            {isIncome ? '+' : '−'} {formatBRL(tx.amount)}
+          </Text>
+          <View style={styles.txActions}>
+            <Pressable
+              accessibilityLabel="Editar lançamento"
+              hitSlop={6}
+              onPress={() => openQuickEntry({ editingTransaction: tx })}
+              style={({ pressed }) => [
+                styles.iconActionBtn,
+                pressed && styles.pressedMuted,
+              ]}
+            >
+              <Pencil size={14} color={colors.textSecondary} strokeWidth={1.75} />
+            </Pressable>
+            <Pressable
+              accessibilityLabel="Excluir lançamento"
+              hitSlop={6}
+              onPress={() => {
+                setActionError(null);
+                setDeleteTarget(tx);
+              }}
+              style={({ pressed }) => [
+                styles.iconActionBtn,
+                pressed && styles.pressedMuted,
+              ]}
+            >
+              <Trash2 size={14} color={colors.textSecondary} strokeWidth={1.75} />
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    );
+  };
 
   return (
     <ScrollView
@@ -215,92 +351,168 @@ export default function ExtratoScreen() {
 
       {/* Busca e Filtros */}
       <View style={styles.filtersCard}>
-        <View style={styles.searchWrap}>
-          <Search size={16} color={colors.textMuted} strokeWidth={1.75} />
-          <TextInput
-            value={search}
-            onChangeText={setSearch}
-            placeholder="Buscar por nome, categoria ou observação"
-            placeholderTextColor={colors.textMuted}
-            style={[styles.searchInput, webNoOutline]}
-          />
-          {Boolean(search) && (
-            <Pressable onPress={() => setSearch('')} hitSlop={8}>
-              <X size={16} color={colors.textMuted} strokeWidth={1.75} />
-            </Pressable>
-          )}
-        </View>
-
-        {/* Filtros de tipo */}
-        <View style={styles.typeChips}>
-          {(
-            [
-              { key: 'all', label: 'Todos' },
-              { key: 'eventual', label: 'Eventuais' },
-              { key: 'installment', label: 'Parcelados' },
-              { key: 'income', label: 'Receitas' },
-            ] as { key: TypeFilter; label: string }[]
-          ).map((item) => {
-            const active = typeFilter === item.key;
-            return (
+        <View style={styles.searchRow}>
+          <View style={styles.searchWrap}>
+            <Search size={16} color={colors.textMuted} strokeWidth={1.75} />
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Buscar por nome, categoria ou observação"
+              placeholderTextColor={colors.textMuted}
+              style={[styles.searchInput, webNoOutline]}
+            />
+            {Boolean(search) && (
               <Pressable
-                key={item.key}
-                onPress={() => setTypeFilter(item.key)}
-                style={[styles.chip, active && styles.chipActive]}
+                accessibilityLabel="Limpar busca"
+                onPress={() => setSearch('')}
+                hitSlop={8}
               >
-                <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                  {item.label}
-                </Text>
+                <X size={16} color={colors.textMuted} strokeWidth={1.75} />
               </Pressable>
-            );
-          })}
-        </View>
+            )}
+          </View>
 
-        {/* Strip horizontal de categorias */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.categoryStrip}
-        >
           <Pressable
-            onPress={() => setCategoryFilter('all')}
-            style={[
-              styles.catPill,
-              categoryFilter === 'all' && styles.catPillActive,
+            accessibilityRole="button"
+            accessibilityLabel={
+              activeSettingsCount > 0
+                ? `Filtros e exibição (${activeSettingsCount} ativos)`
+                : 'Abrir filtros e configurações de exibição'
+            }
+            onPress={() => setFiltersModalVisible(true)}
+            style={({ pressed }) => [
+              styles.filterTriggerBtn,
+              activeSettingsCount > 0 && styles.filterTriggerBtnActive,
+              pressed &&
+                (activeSettingsCount > 0
+                  ? styles.filterTriggerBtnActivePressed
+                  : styles.pressedMuted),
             ]}
           >
-            <Text
-              style={[
-                styles.catPillText,
-                categoryFilter === 'all' && styles.catPillTextActive,
-              ]}
-            >
-              Todas categorias
-            </Text>
+            <SlidersHorizontal
+              size={17}
+              color={
+                activeSettingsCount > 0
+                  ? colors.primaryText
+                  : colors.textPrimary
+              }
+              strokeWidth={1.85}
+            />
+            {activeSettingsCount > 0 && (
+              <View style={styles.filterBadge}>
+                <Text style={[styles.filterBadgeText, tabularNumsStyle]}>
+                  {activeSettingsCount}
+                </Text>
+              </View>
+            )}
           </Pressable>
-          {filterCategories.map((cat) => {
-            const active = categoryFilter === cat.id;
-            const catColor = resolveCategoryColor(cat);
-            return (
+        </View>
+
+        {/* Resumo visual dos filtros ativos */}
+        {activeSettingsCount > 0 && (
+          <View style={styles.activeChipsRow}>
+            {activeTypeLabel && (
               <Pressable
-                key={cat.id}
-                onPress={() => setCategoryFilter(active ? 'all' : cat.id)}
-                style={[
-                  styles.catPill,
-                  active && {
-                    backgroundColor: hexWithAlpha(catColor, '14'),
-                    borderColor: hexWithAlpha(catColor, '55'),
-                  },
+                accessibilityRole="button"
+                accessibilityLabel={`Remover filtro ${activeTypeLabel}`}
+                onPress={() =>
+                  setViewSettings((prev) => ({ ...prev, typeFilter: 'all' }))
+                }
+                style={({ pressed }) => [
+                  styles.activeChip,
+                  pressed && styles.pressedMuted,
                 ]}
               >
-                <CategoryIcon name={cat.icon} size={13} color={catColor} />
-                <Text style={[styles.catPillText, active && styles.catPillTextActive]}>
-                  {cat.name}
-                </Text>
+                <Text style={styles.activeChipText}>{activeTypeLabel}</Text>
+                <X size={12} color={colors.textSecondary} strokeWidth={2} />
               </Pressable>
-            );
-          })}
-        </ScrollView>
+            )}
+
+            {viewSettings.selectedCategoryIds.map((catId) => {
+              const cat = categoriesMap.get(catId);
+              if (!cat) return null;
+              const catColor = resolveCategoryColor(cat);
+              return (
+                <Pressable
+                  key={catId}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remover categoria ${cat.name}`}
+                  onPress={() =>
+                    setViewSettings((prev) => ({
+                      ...prev,
+                      selectedCategoryIds: prev.selectedCategoryIds.filter(
+                        (id) => id !== catId
+                      ),
+                    }))
+                  }
+                  style={({ pressed }) => [
+                    styles.activeChip,
+                    {
+                      backgroundColor: hexWithAlpha(catColor, '12'),
+                      borderColor: hexWithAlpha(catColor, '44'),
+                    },
+                    pressed && styles.pressedMuted,
+                  ]}
+                >
+                  <CategoryIcon name={cat.icon} size={12} color={catColor} />
+                  <Text style={styles.activeChipText}>{cat.name}</Text>
+                  <X size={12} color={colors.textSecondary} strokeWidth={2} />
+                </Pressable>
+              );
+            })}
+
+            {activeSortLabel && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Remover ordenação ${activeSortLabel}`}
+                onPress={() =>
+                  setViewSettings((prev) => ({ ...prev, sortBy: 'date_desc' }))
+                }
+                style={({ pressed }) => [
+                  styles.activeChip,
+                  pressed && styles.pressedMuted,
+                ]}
+              >
+                <Text style={styles.activeChipText}>{activeSortLabel}</Text>
+                <X size={12} color={colors.textSecondary} strokeWidth={2} />
+              </Pressable>
+            )}
+
+            {!viewSettings.groupByDate && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Reativar agrupamento por dia"
+                onPress={() =>
+                  setViewSettings((prev) => ({ ...prev, groupByDate: true }))
+                }
+                style={({ pressed }) => [
+                  styles.activeChip,
+                  pressed && styles.pressedMuted,
+                ]}
+              >
+                <Text style={styles.activeChipText}>Lista única</Text>
+                <X size={12} color={colors.textSecondary} strokeWidth={2} />
+              </Pressable>
+            )}
+
+            {!viewSettings.showNotes && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Voltar a mostrar observações"
+                onPress={() =>
+                  setViewSettings((prev) => ({ ...prev, showNotes: true }))
+                }
+                style={({ pressed }) => [
+                  styles.activeChip,
+                  pressed && styles.pressedMuted,
+                ]}
+              >
+                <Text style={styles.activeChipText}>Sem observações</Text>
+                <X size={12} color={colors.textSecondary} strokeWidth={2} />
+              </Pressable>
+            )}
+          </View>
+        )}
 
         {/* Resumo do filtro */}
         <View style={styles.filterSummaryRow}>
@@ -320,13 +532,7 @@ export default function ExtratoScreen() {
               Líquido {formatBRL(filteredNetTotal, { showSign: true })}
             </Text>
             {hasActiveFilters && (
-              <Pressable
-                onPress={() => {
-                  setSearch('');
-                  setTypeFilter('all');
-                  setCategoryFilter('all');
-                }}
-              >
+              <Pressable onPress={resetAllFilters}>
                 <Text style={styles.clearLink}>Limpar</Text>
               </Pressable>
             )}
@@ -346,7 +552,7 @@ export default function ExtratoScreen() {
           <ActivityIndicator size="small" color={colors.textPrimary} />
           <Text style={styles.emptyText}>Carregando extrato...</Text>
         </View>
-      ) : groupedByDate.length === 0 ? (
+      ) : filteredTransactions.length === 0 ? (
         <View style={styles.emptyCard}>
           <Text style={styles.emptyTitle}>Nenhum lançamento encontrado</Text>
           <Text style={styles.emptyText}>
@@ -355,107 +561,30 @@ export default function ExtratoScreen() {
               : 'Use o botão + para registrar seu primeiro gasto ou receita neste período.'}
           </Text>
         </View>
-      ) : (
+      ) : viewSettings.groupByDate ? (
         <View style={styles.groupsList}>
           {groupedByDate.map(([dateKey, items]) => (
             <View key={dateKey} style={styles.dayGroup}>
               <Text style={styles.dayHeader}>{formatDateHeaderPt(dateKey)}</Text>
               <View style={styles.dayCard}>
-                {items.map((tx, idx) => {
-                  const cat = categoriesMap.get(tx.category_id);
-                  const catColor = resolveCategoryColor(cat);
-                  const isIncome = tx.type === 'income';
-                  return (
-                    <View
-                      key={tx.id}
-                      style={[styles.txRow, idx > 0 && styles.txRowBorder]}
-                    >
-                      <View
-                        style={[
-                          styles.txIcon,
-                          { backgroundColor: hexWithAlpha(catColor, '16') },
-                        ]}
-                      >
-                        <CategoryIcon name={cat?.icon} size={16} color={catColor} />
-                      </View>
-
-                      <View style={styles.txBody}>
-                        <Text style={styles.txTitle} numberOfLines={1}>
-                          {formatTransactionDisplayTitle(tx)}
-                        </Text>
-                        <View style={styles.txMetaRow}>
-                          <View style={[styles.txCatDot, { backgroundColor: catColor }]} />
-                          <Text style={styles.txMetaText} numberOfLines={1}>
-                            {cat?.name ?? 'Sem categoria'}
-                          </Text>
-                          {tx.is_installment && (
-                            <View style={styles.tag}>
-                              <Text style={styles.tagText}>Parcelado</Text>
-                            </View>
-                          )}
-                          {isIncome && (
-                            <View style={[styles.tag, styles.tagIncome]}>
-                              <Text style={[styles.tagText, { color: colors.positive }]}>
-                                Receita
-                              </Text>
-                            </View>
-                          )}
-                        </View>
-                        {tx.notes ? (
-                          <Text style={styles.txNotes} numberOfLines={1}>
-                            {tx.notes}
-                          </Text>
-                        ) : null}
-                      </View>
-
-                      <View style={styles.txRight}>
-                        <Text
-                          style={[
-                            styles.txAmount,
-                            tabularNumsStyle,
-                            isIncome
-                              ? { color: colors.positive }
-                              : { color: colors.negative },
-                          ]}
-                        >
-                          {isIncome ? '+' : '−'} {formatBRL(tx.amount)}
-                        </Text>
-                        <View style={styles.txActions}>
-                          <Pressable
-                            accessibilityLabel="Editar lançamento"
-                            hitSlop={6}
-                            onPress={() => openQuickEntry({ editingTransaction: tx })}
-                            style={({ pressed }) => [
-                              styles.iconActionBtn,
-                              pressed && styles.pressedMuted,
-                            ]}
-                          >
-                            <Pencil size={14} color={colors.textSecondary} strokeWidth={1.75} />
-                          </Pressable>
-                          <Pressable
-                            accessibilityLabel="Excluir lançamento"
-                            hitSlop={6}
-                            onPress={() => {
-                              setActionError(null);
-                              setDeleteTarget(tx);
-                            }}
-                            style={({ pressed }) => [
-                              styles.iconActionBtn,
-                              pressed && styles.pressedMuted,
-                            ]}
-                          >
-                            <Trash2 size={14} color={colors.textSecondary} strokeWidth={1.75} />
-                          </Pressable>
-                        </View>
-                      </View>
-                    </View>
-                  );
-                })}
+                {items.map((tx, idx) => renderTransactionRow(tx, idx))}
               </View>
             </View>
           ))}
         </View>
+      ) : (
+        <View style={styles.dayCard}>
+          {filteredTransactions.map((tx, idx) => renderTransactionRow(tx, idx))}
+        </View>
       )}
+
+      <ExtratoFiltersModal
+        visible={filtersModalVisible}
+        settings={viewSettings}
+        categories={filterCategories}
+        onApply={setViewSettings}
+        onClose={() => setFiltersModalVisible(false)}
+      />
 
       <ConfirmModal
         visible={Boolean(deleteTarget)}
@@ -548,7 +677,13 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 12,
   },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   searchWrap: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -565,60 +700,64 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
     padding: 0,
   },
-  typeChips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  chip: {
-    height: 32,
-    paddingHorizontal: 12,
-    borderRadius: radii.full,
+  filterTriggerBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: radii.md,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
   },
-  chipActive: {
+  filterTriggerBtnActive: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
   },
-  chipText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: colors.textSecondary,
+  filterTriggerBtnActivePressed: {
+    backgroundColor: colors.primaryHover,
   },
-  chipTextActive: {
-    color: '#FFFFFF',
+  filterBadge: {
+    position: 'absolute',
+    top: -5,
+    right: -5,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: radii.full,
+    backgroundColor: colors.surface,
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  categoryStrip: {
+  filterBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: colors.primary,
+    lineHeight: 12,
+  },
+  activeChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 6,
-    paddingRight: 8,
   },
-  catPill: {
+  activeChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    height: 30,
+    height: 28,
     paddingHorizontal: 10,
     borderRadius: radii.full,
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceSubtle,
   },
-  catPillActive: {
-    backgroundColor: colors.surfaceMuted,
-    borderColor: colors.borderStrong,
-  },
-  catPillText: {
+  activeChipText: {
     fontSize: 12,
-    color: colors.textSecondary,
     fontWeight: '500',
-  },
-  catPillTextActive: {
     color: colors.textPrimary,
-    fontWeight: '600',
   },
   filterSummaryRow: {
     borderTopWidth: 1,
@@ -749,6 +888,10 @@ const styles = StyleSheet.create({
   txMetaText: {
     fontSize: 12,
     color: colors.textSecondary,
+  },
+  txDateInline: {
+    fontSize: 12,
+    color: colors.textMuted,
   },
   tag: {
     paddingHorizontal: 6,
